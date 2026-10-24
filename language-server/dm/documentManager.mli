@@ -174,6 +174,11 @@ val print : state -> Position.t -> pattern:string -> (pp, error) Result.t
 (** runs the command [Print pattern] at the given position, eg. for [foo],
     [Options] or [Assumptions foo] *)
 
+val universes : state -> Position.t -> global:bool -> subgraph:string list option ->
+  (Protocol.UniverseGraph.t, error) Result.t
+(** the universe graph at the given position: of the proof, as [Show Universes],
+    or the global one if [global], as [Print Universes], restricted to [subgraph] *)
+
 
 module Internal : sig
 
