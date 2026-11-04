@@ -24,6 +24,7 @@ import {
     RequestType,
     ServerOptions,
     TextDocumentIdentifier,
+    VersionedTextDocumentIdentifier,
 } from "vscode-languageclient/node";
 
 import Client from "./client";
@@ -49,11 +50,17 @@ import {
     sendTogglePrintingOption,
 } from "./printingOptions";
 import {
+    AboutRocqRequest,
+    AboutRocqResponse,
     DocumentProofsRequest,
     DocumentProofsResponse,
     ErrorAlertNotification,
+    MessageSeverity,
     MoveCursorNotification,
+    PrintRocqRequest,
+    PrintRocqResponse,
     ProofViewNotification,
+    QueryError,
     ResetRocqRequest,
     ResetRocqResponse,
     RocqLogMessage,
@@ -324,13 +331,53 @@ export function activate(context: ExtensionContext) {
                 : undefined;
         };
 
+        //runs the query [type] (print or about) on [pattern] at the cursor and
+        //adds its output to the messages of the goal view
+        const queryInGoalView = (
+            editor: TextEditor,
+            type: "print" | "about",
+            pattern: string,
+        ) => {
+            const document = editor.document;
+            const params: PrintRocqRequest | AboutRocqRequest = {
+                textDocument: VersionedTextDocumentIdentifier.create(
+                    document.uri.toString(),
+                    document.version,
+                ),
+                pattern,
+                position: editor.selection.active,
+            };
+            const req = new RequestType<
+                PrintRocqRequest | AboutRocqRequest,
+                PrintRocqResponse | AboutRocqResponse,
+                void
+            >(`prover/${type}`);
+            client.sendRequest(req, params).then(
+                (result: PrintRocqResponse | AboutRocqResponse) =>
+                    GoalPanel.addMessages(context.extensionUri, editor, [
+                        [MessageSeverity.info, result],
+                    ]),
+                (err: QueryError) =>
+                    GoalPanel.addMessages(context.extensionUri, editor, [
+                        [MessageSeverity.error, ["Ppcmd_string", err.message]],
+                    ]),
+            );
+        };
+
+        //shows the output of the query in the query panel or, for About with
+        //vsrocq.query.printAboutInGoalView, in the goal view
         const launchQuery = (editor: TextEditor, type: string) => {
             const value = queryTextAtCursor(editor);
             if (value === null) {
                 return;
             } //don't allow for multiline selections
+            const inGoalView =
+                type === "about" &&
+                getConfigurationOption("query", "printAboutInGoalView");
             //focus on the query panel
-            commands.executeCommand("vsrocq.search.focus");
+            if (!inGoalView) {
+                commands.executeCommand("vsrocq.search.focus");
+            }
             //open a prompt with the given word as default
             window
                 .showInputBox({
@@ -339,7 +386,9 @@ export function activate(context: ExtensionContext) {
                 })
                 .then((queryText) => {
                     //launch the query
-                    if (queryText) {
+                    if (queryText && inGoalView) {
+                        queryInGoalView(editor, "about", queryText);
+                    } else if (queryText) {
                         searchProvider.launchQuery(queryText, type);
                     }
                 });
@@ -363,9 +412,22 @@ export function activate(context: ExtensionContext) {
             launchQuery(editor, "locate"),
         );
         //opens a print query in the query panel, where the form of Print is
-        //chosen, without running it
+        //chosen, without running it; with vsrocq.query.printAboutInGoalView,
+        //asks for the argument of Print instead (a name, Assumptions foo,
+        //Options...) and shows its output in the goal view
         registerVsrocqTextCommand("query.print", (editor) => {
             const pattern = queryTextAtCursor(editor) ?? "";
+            if (getConfigurationOption("query", "printAboutInGoalView")) {
+                window
+                    .showInputBox({ prompt: "Print", value: pattern })
+                    .then((queryText) => {
+                        const text = queryText?.trim();
+                        if (text) {
+                            queryInGoalView(editor, "print", text);
+                        }
+                    });
+                return;
+            }
             //once the panel has the focus, for its query field to get it
             commands
                 .executeCommand("vsrocq.search.focus")
