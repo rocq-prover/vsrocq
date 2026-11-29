@@ -36,6 +36,9 @@ type executable_sentence = {
   classif : Vernacextend.vernac_classification;
   synterp : Vernacstate.Synterp.t;
   error_recovery : error_recovery_strategy;
+  qed_opener : sentence_id option;
+  (* For the terminator (Qed, Defined) of a proof without side effects, the
+     proof opener: the proof is declared in its state, as by the STM *)
 }
 
 type task =

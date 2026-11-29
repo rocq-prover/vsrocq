@@ -202,6 +202,44 @@ let interp_ast ~doc_id ~state_id ~st ~error_recovery ast =
         let st = interp_error_recovery error_recovery st in
         st, status
 
+(* The terminator ([Qed], [Defined]) of a proof without side effects is
+   executed as by the STM: the proof object is built in the current state,
+   then declared in the state of the proof opener. The latter does not
+   contain the effects of the tactics on the global environment: the
+   private constants of [abstract] are registered there without their
+   bodies, and would then not be exported with them (they would appear as
+   axioms). Returns [None] when not applicable. *)
+let interp_qed_in_opener ~doc_id ~state_id ~st ~opener_st ~error_recovery (ast : Synterp.vernac_control_entry) =
+  match ast.CAst.v.expr, ast.CAst.v.control, st.Vernacstate.interp.lemmas with
+  | Vernacexpr.VernacSynPure (Vernacexpr.VernacEndProof (Vernacexpr.Proved (opaque, _) as pe)), [], Some lemmas ->
+    ensure_not_parsing ();
+    Feedback.set_id_for_feedback doc_id state_id;
+    let result =
+      try
+        Vernacstate.unfreeze_full_state st;
+        let proof = Vernacstate.LemmaStack.with_top lemmas ~f:(fun proof ->
+            Declare.Proof.close_proof ~opaque ~keep_body_ucst_separate:false proof) in
+        (* [interp_qed_delayed_proof] works on the current global state *)
+        let opener_st = { opener_st with Vernacstate.synterp = st.Vernacstate.synterp } in
+        Vernacstate.unfreeze_full_state opener_st;
+        Ok (Vernacinterp.interp_qed_delayed_proof ~proof ~st:opener_st ~control:[]
+              (CAst.make ?loc:ast.CAst.loc pe))
+      with e ->
+        let e, info = Exninfo.capture e in
+        Error (e, info) in
+    Some (match result with
+    | Ok interp ->
+      let st = { st with interp } in
+      st, success st
+    | Error (e, info) ->
+      let loc = Loc.get_loc info in
+      let qf = Result.value ~default:[] @@ Quickfix.from_exception e in
+      let msg = CErrors.iprint (e, info) in
+      let status = error loc (Some qf) msg st in
+      let st = interp_error_recovery error_recovery st in
+      st, status)
+  | _ -> None
+
 (* This adapts the Future API with our event model *)
 [%%if rocq = "8.18"]
 let definition_using e s ~fixnames:_ ~using ~terms =
@@ -429,9 +467,14 @@ let interrupt_execution { feedback_pipe = { doc_id } } = ProverThread.interrupt 
 
 (* [ast_shift] is how far the sentence moved since [ast] was parsed, see
    [Document.ast_shift] *)
-let promise_execution ~doc_id ~state_id ~st ~error_recovery ~ast_shift ast =
-  let promise = ProverThread.eventually_run ~doc_id ~name:"promise_execution" (fun () -> 
-    interp_ast ~doc_id ~state_id ~st ~error_recovery ast) in
+let promise_execution ?opener_st ~doc_id ~state_id ~st ~error_recovery ~ast_shift ast =
+  let promise = ProverThread.eventually_run ~doc_id ~name:"promise_execution" (fun () ->
+    let in_opener = match opener_st with
+      | Some opener_st -> interp_qed_in_opener ~doc_id ~state_id ~st ~opener_st ~error_recovery ast
+      | None -> None in
+    match in_opener with
+    | Some r -> r
+    | None -> interp_ast ~doc_id ~state_id ~st ~error_recovery ast) in
   let promise_to_result p =
     match p with
     | Sel.Promise.Rejected e -> raise e (* bug in vsrocq *)
@@ -478,7 +521,7 @@ let execute st document vs task : state * execution_result =
       in
       let updates = [id, v] in
       st, Done { updates; vs; events = []; exec_error = None }
-  | PExec { id; ast; synterp; error_recovery } ->
+  | PExec { id; ast; synterp; error_recovery; qed_opener } ->
       let vs = { vs with Vernacstate.synterp } in
       if is_locally_executed id document then
         let vs, exec_error = get_vs_and_exec_error id document in
@@ -486,7 +529,13 @@ let execute st document vs task : state * execution_result =
         st, Done { updates = []; vs; events = []; exec_error }
       else
         let ast_shift = Document.ast_shift document id in
-        st, promise_execution ~doc_id:st.feedback_pipe.doc_id ~state_id:id ~st:vs ~error_recovery ~ast_shift ast
+        let opener_st = match qed_opener with
+          | Some oid ->
+            (match find_fulfilled_opt document oid with
+             | Some (Success (Some opener_st)) -> Some opener_st
+             | _ -> None)
+          | None -> None in
+        st, promise_execution ?opener_st ~doc_id:st.feedback_pipe.doc_id ~state_id:id ~st:vs ~error_recovery ~ast_shift ast
   | PSkippedProofTerminator { id; synterp } ->
       let vs = { vs with Vernacstate.synterp } in
       let result = ProverThread.run ~doc_id:st.feedback_pipe.doc_id ~name:"admit_skipped_proof" (fun () ->

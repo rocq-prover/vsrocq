@@ -40,6 +40,28 @@ let%test_unit "exec: finished proof" =
     D (s4.id,Information,".*True.*")
   ]
 
+(* The private constants of [abstract] are declared with their bodies: the
+   proof is declared in the state of its opener, as by the STM *)
+let%test_unit "exec: abstract in a transparent proof" =
+  let st, events = em_init_test_doc ~text:"Lemma x : True /\\ True. split; abstract exact I. Defined. Print Assumptions x." in
+  let st, (s1, (s2, (s3, (s4, ())))) = dm_parse st (P(P(P(P O)))) in
+  let exec_events = DocumentManager.interpret_to_end () in
+  let todo = Sel.Todo.(add events exec_events) in
+  let st = handle_dm_events todo st in
+  check_diag st [
+    D (s4.id,Information,".*Closed under the global context.*")
+  ]
+
+let%test_unit "exec: abstract in an opaque proof" =
+  let st, events = em_init_test_doc ~text:"Lemma x : True /\\ True. split; abstract exact I. Qed. Print Assumptions x." in
+  let st, (s1, (s2, (s3, (s4, ())))) = dm_parse st (P(P(P(P O)))) in
+  let exec_events = DocumentManager.interpret_to_end () in
+  let todo = Sel.Todo.(add events exec_events) in
+  let st = handle_dm_events todo st in
+  check_diag st [
+    D (s4.id,Information,".*Closed under the global context.*")
+  ]
+
 let%test_unit "exec: finished proof skip" =
   let st, events = em_init_test_doc ~text:"Lemma x : True. trivial. Qed. Check x." in
   let st, (s1, (s2, (s3, (s4, ())))) = dm_parse st (P(P(P(P O)))) in
