@@ -122,8 +122,16 @@ module Notification = struct
         messages: (DiagnosticSeverity.t * pp) list;
         pp_proof: PpProofState.t option;
         pp_messages: (DiagnosticSeverity.t *string) list;
-        struct_proof: StructuredProofState.t option;
-        struct_messages: (DiagnosticSeverity.t * pp) list;
+      } [@@deriving yojson]
+
+    end
+
+    module StructuredProofViewParams = struct
+
+      type t = {
+        range: Range.t;
+        proof: StructuredProofState.t option;
+        messages: (DiagnosticSeverity.t * pp) list;
       } [@@deriving yojson]
 
     end
@@ -144,6 +152,7 @@ module Notification = struct
     | MoveCursor of MoveCursorParams.t
     | BlockOnError of BlockOnErrorParams.t
     | ProofView of ProofViewParams.t
+    | StructuredProofView of StructuredProofViewParams.t
     | RocqLogMessage of RocqLogMessageParams.t
     | SearchResult of query_result
 
@@ -158,6 +167,11 @@ module Notification = struct
       | ProofView params -> 
         let method_ = "prover/proofView" in
         let params = ProofViewParams.yojson_of_t params in
+        let params = Some (Jsonrpc.Structured.t_of_yojson params) in
+        Jsonrpc.Notification.{ method_; params }
+      | StructuredProofView params ->
+        let method_ = "prover/proofView" in
+        let params = StructuredProofViewParams.yojson_of_t params in
         let params = Some (Jsonrpc.Structured.t_of_yojson params) in
         Jsonrpc.Notification.{ method_; params }
       | SearchResult params ->
