@@ -348,6 +348,22 @@ let%test_unit "folding.cache_edit_invalidates_and_recomputes" =
     (phys_equal entries_before_edit entries_after_edit)
     false
 
+let%test_unit "document_manager.deferred_requests_survive_updates" =
+  let st, _ = em_init_test_doc ~text:"Definition x := 0." in
+  let request id = Jsonrpc.Request.create ~id:(`Int id) ~method_:"test" () in
+  let first = request 1 and second = request 2 in
+  let st = DocumentManager.defer_request first st in
+  let st = DocumentManager.defer_request second st in
+  let st, _ = DocumentManager.reset st in
+  let selected, st = DocumentManager.take_deferred_requests
+    (fun r -> Jsonrpc.Id.equal r.Jsonrpc.Request.id (`Int 1)) st in
+  [%test_eq: int] (List.length selected) 1;
+  [%test_eq: bool] (DocumentManager.has_deferred_requests st) true;
+  let remaining, st = DocumentManager.take_deferred_requests (fun _ -> true) st in
+  [%test_eq: bool]
+    (match remaining with [r] -> Jsonrpc.Id.equal r.Jsonrpc.Request.id (`Int 2) | _ -> false) true;
+  [%test_eq: bool] (DocumentManager.has_deferred_requests st) false
+
 let%test_unit "document_manager.await_parsed_event" =
   let st, _events = em_init_test_doc ~text:"Definition x := 0." in
   let document = DocumentManager.Internal.document st in

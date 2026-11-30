@@ -37,13 +37,7 @@ let get_init_state () =
 
 type tab = { st : Dm.DocumentManager.state; visible : bool }
 
-type deferred_request = {
-  request : Jsonrpc.Request.t;
-  path : string;
-}
-
 let states : (string, tab) Hashtbl.t = Hashtbl.create 39
-let deferred_requests : deferred_request list ref = ref []
 
 let max_memory_usage  = ref 4000000000
 
@@ -112,36 +106,25 @@ let output_json obj =
   log.debug (fun () -> "sent: " ^ Yojson.Safe.pretty_to_string ~std:true obj);
   ignore(Unix.write_substring Unix.stdout s 0 (String.length s)) (* TODO ERROR *)
 
-let take_deferred_requests pred =
-  let selected, remaining = List.partition pred !deferred_requests in
-  deferred_requests := remaining;
-  selected
-
-let has_deferred_requests path =
-  List.exists (fun deferred -> deferred.path = path) !deferred_requests
-
-let release_parsed_event_for_path path =
-  match Hashtbl.find_opt states path with
-  | None -> ()
-  | Some { st } -> Dm.DocumentManager.release_parsed_event st
-
-let cancel_deferred_requests pred =
-  let cancelled = take_deferred_requests pred in
-  List.iter (fun deferred ->
+let cancel_deferred_requests pred st =
+  let cancelled, st = Dm.DocumentManager.take_deferred_requests pred st in
+  List.iter (fun request ->
     let response_error = Jsonrpc.Response.Error.make
       ~code:Jsonrpc.Response.Error.Code.RequestCancelled
       ~message:"Request cancelled" ()
     in
-    output_json @@ Jsonrpc.Response.(yojson_of_t @@ error deferred.request.id response_error)
+    output_json @@ Jsonrpc.Response.(yojson_of_t @@ error request.Jsonrpc.Request.id response_error)
   ) cancelled;
-  List.iter (fun deferred ->
-    if not (has_deferred_requests deferred.path) then
-      release_parsed_event_for_path deferred.path
-  ) cancelled
+  if cancelled <> [] && not (Dm.DocumentManager.has_deferred_requests st) then
+    Dm.DocumentManager.release_parsed_event st;
+  st
 
 let cancel_deferred_request id =
-  cancel_deferred_requests (fun deferred ->
-    Jsonrpc.Id.equal deferred.request.id id)
+  Hashtbl.filter_map_inplace (fun _ ({ st } as tab) ->
+    let st = cancel_deferred_requests (fun request ->
+      Jsonrpc.Id.equal request.Jsonrpc.Request.id id) st in
+    Some { tab with st }
+  ) states
 
 let ensure_parsed_event path st =
   match Dm.DocumentManager.await_parsed_event st with
@@ -400,8 +383,8 @@ let current_memory_usage () =
   Sys.word_size * heap_words
 
 let purge_invisible_tabs () =
-  Hashtbl.filter_map_inplace (fun u ({ visible } as v) ->
-    if visible || has_deferred_requests u then Some v
+  Hashtbl.filter_map_inplace (fun u ({ st; visible } as v) ->
+    if visible || Dm.DocumentManager.has_deferred_requests st then Some v
     else begin
       log.info (fun () -> Printf.sprintf "memory above limit, dropping the state of closed document %s (it rechecks on reopen)" u);
       None
@@ -423,8 +406,9 @@ let consider_purge_invisible_tabs () =
 let textDocumentDidClose params =
   let Lsp.Types.DidCloseTextDocumentParams.{ textDocument } = params in
   let path = DocumentUri.to_path textDocument.uri in
-  cancel_deferred_requests (fun deferred -> deferred.path = path);
-  with_document_or ~default:() "textDocumentDidClose" textDocument.uri (fun { st } -> replace_state path st false);
+  with_document_or ~default:() "textDocumentDidClose" textDocument.uri (fun { st } ->
+    let st = cancel_deferred_requests (fun _ -> true) st in
+    replace_state path st false);
   consider_purge_invisible_tabs ();
   [] (* TODO handle properly *)
 
@@ -683,8 +667,9 @@ let deferred_request_target : type a. a Request.Client.t -> string option =
     Some (DocumentUri.to_path uri)
   | _ -> None
 
-let defer_request request path st =
-  deferred_requests := !deferred_requests @ [{ request; path }];
+let defer_request request path st visible =
+  let st = Dm.DocumentManager.defer_request request st in
+  replace_state path st visible;
   ensure_parsed_event path st
 
 let output_success : type a. Jsonrpc.Request.t -> a Request.Client.t -> a -> unit =
@@ -721,26 +706,24 @@ let handle_lsp_request request =
     begin match deferred_request_target typed_request with
     | Some path ->
       begin match Hashtbl.find_opt states path with
-      | Some { st } when Dm.DocumentManager.is_parsing st ->
+      | Some { st; visible } when Dm.DocumentManager.is_parsing st ->
         log.debug (fun () -> "deferring request while parsing: " ^ request.method_);
-        defer_request request path st
+        defer_request request path st visible
       | _ -> dispatch_decoded_and_respond request typed_request
       end
     | None -> dispatch_decoded_and_respond request typed_request
     end
 
-let release_deferred_requests path =
-  take_deferred_requests (fun deferred -> deferred.path = path)
-  |> List.concat_map (fun deferred -> dispatch_and_respond deferred.request)
-
 let resume_deferred_requests path =
-  if not (has_deferred_requests path)
-  then []
-  else
-    match Hashtbl.find_opt states path with
-    | Some { st } when Dm.DocumentManager.is_parsing st ->
-      ensure_parsed_event path st
-    | _ -> release_deferred_requests path
+  match Hashtbl.find_opt states path with
+  | None -> []
+  | Some { st; visible } ->
+    if not (Dm.DocumentManager.has_deferred_requests st) then []
+    else if Dm.DocumentManager.is_parsing st then ensure_parsed_event path st
+    else
+      let requests, st = Dm.DocumentManager.take_deferred_requests (fun _ -> true) st in
+      replace_state path st visible;
+      List.concat_map dispatch_and_respond requests
     
 (* lsp 1.28 gave the Initialized notification its (empty) parameters *)
 [%%if lsp < (1, 28, 0)]

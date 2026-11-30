@@ -43,6 +43,7 @@ type state = {
   pending_feedback : feedback_data list;
   checking_state : CheckingManager.state;
   parsed_resolver : unit Sel.Promise.handler option ref;
+  deferred_requests : Jsonrpc.Request.t list;
   printing : Protocol.PrintingOptions.t; (* the Printing flags set by the user *)
 }
 type event =
@@ -69,6 +70,18 @@ let mk_parsing_begin_event () =
 type events = event Sel.Event.t list
 
 let is_parsing st =  st.document_state = Parsing
+
+(** Queue a request until this document has been parsed. *)
+let defer_request request st =
+  { st with deferred_requests = st.deferred_requests @ [request] }
+
+(** Remove and return the deferred requests matching the predicate. *)
+let take_deferred_requests pred st =
+  let selected, deferred_requests = List.partition pred st.deferred_requests in
+  selected, { st with deferred_requests }
+
+(** Check whether this document has requests waiting for parsing. *)
+let has_deferred_requests st = st.deferred_requests <> []
 
 let signal_parsed st =
   match !(st.parsed_resolver) with
@@ -342,7 +355,7 @@ let init init_vs ~opts uri ~text =
   let feedback_pipe, feedback_event = init_feedback_pipe ~doc_id in
   let checking_state = CheckingManager.init init_vs ~feedback_pipe in
   let parsebegin_event = mk_parsing_begin_event () in
-  let state = { uri; opts; init_vs; document; document_state = Parsing; folding_entries_cache = ref None; feedback_pipe; pending_feedback = []; checking_state; printing = Protocol.PrintingOptions.empty; parsed_resolver = ref None } in
+  let state = { uri; opts; init_vs; document; document_state = Parsing; folding_entries_cache = ref None; feedback_pipe; pending_feedback = []; checking_state; printing = Protocol.PrintingOptions.empty; parsed_resolver = ref None; deferred_requests = [] } in
   state, [parsebegin_event;feedback_event]
 
 (* The printing flags overridden by the user hold from the start of the
@@ -357,7 +370,7 @@ let with_printing_overrides ~doc_id ~printing init_vs =
       Protocol.PrintingOptions.apply printing;
       Vernacstate.freeze_full_state ()) |> Result.fold ~ok:(fun x -> x) ~error:(fun x -> CErrors.user_err x)
 
-let reset { uri; opts; init_vs; document; checking_state; feedback_pipe; printing; parsed_resolver } =
+let reset { uri; opts; init_vs; document; checking_state; feedback_pipe; printing; parsed_resolver; deferred_requests } =
   Utilities.feedback_pipe_cleanup feedback_pipe;
   let text = RawDocument.text @@ Document.raw_document document in
   let doc_id = Utilities.fresh_doc_id () in
@@ -365,7 +378,7 @@ let reset { uri; opts; init_vs; document; checking_state; feedback_pipe; printin
   let document = Document.create_document ~doc_id start_vs.synterp text in
   let feedback_pipe, feedback_event = init_feedback_pipe ~doc_id in
   let checking_state = CheckingManager.reset checking_state start_vs ~feedback_pipe in
-  let state = { uri; opts; init_vs; document; checking_state; document_state = Parsing; folding_entries_cache = ref None; feedback_pipe; pending_feedback = []; printing; parsed_resolver } in
+  let state = { uri; opts; init_vs; document; checking_state; document_state = Parsing; folding_entries_cache = ref None; feedback_pipe; pending_feedback = []; printing; parsed_resolver; deferred_requests } in
   let parsebegin_event = mk_parsing_begin_event () in
   state, [parsebegin_event;feedback_event]
 

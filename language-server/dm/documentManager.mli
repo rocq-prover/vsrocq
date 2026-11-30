@@ -38,6 +38,15 @@ type events = event Sel.Event.t list
 
 val is_parsing : state -> bool
 
+val defer_request : Jsonrpc.Request.t -> state -> state
+(** Add a request to the document’s deferred queue. *)
+
+val take_deferred_requests : (Jsonrpc.Request.t -> bool) -> state -> Jsonrpc.Request.t list * state
+(** Remove and return matching deferred requests. *)
+
+val has_deferred_requests : state -> bool
+(** Whether requests are waiting for this document to be parsed. *)
+
 val await_parsed_event : state -> unit Sel.Event.t option
 (** [await_parsed_event st] registers one event for the current parsing period.
     It returns [None] when an event is already registered. *)
