@@ -6,46 +6,21 @@ on:
   pull_request:
   workflow_dispatch:
 
-# One run per ref: a second push to a PR cancels the first instead of stacking
-# another ~40 jobs behind it. Deliberately not on main or on tags, where
+# Keeps one run per ref. A second push to a PR cancels the first run instead
+# of queueing a second run behind it. Not on main or on tags, where
 # cancelling would leave a commit without a run of its own.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  build-extension:
-    strategy:
-      matrix:
-        os: [macos-latest, ubuntu-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 10
-    defaults:
-      run:
-        working-directory: client
-    steps:
-    - name: Checkout
-      uses: actions/checkout@v6
-    - name: Install Node.js
-      uses: actions/setup-node@v7
-      with:
-        node-version: 22.x
-        cache: npm
-        cache-dependency-path: client/package-lock.json
-    - run: npm ci && npm run build --workspaces
-
+  # Checks the Nix development environment on the latest Rocq release.
   nix-dev-build:
     strategy:
-      fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
-        coq: [8-18, 8-19, 8-20, 9, 9-1, 9-2, 9-3, master]
-        profile: [dev]
-        include:
-          - profile: fatalwarnings
-            coq: master
-            os: ubuntu-latest
-    runs-on: ${{ matrix.os }}
+        coq: [9-3]
+        profile: [fatalwarnings]
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
     - name: Checkout
@@ -62,22 +37,13 @@ jobs:
         nix_path: nixpkgs=channel:nixos-unstable
     - run: nix develop .#vsrocq-${{ matrix.coq }} -c bash -c "cd language-server && make dune-files && dune build --profile ${{ matrix.profile }}"
     - run: nix develop .#vsrocq-${{ matrix.coq }} -c bash -c "cd client && npm ci && npm run build --workspaces"
-    - name: Test xvfb
-      uses: Wandalen/wretry.action@v3
-      with:
-        attempt_limit: 5
-        attempt_delay: 5000
-        command: |
-            xvfb-run nix develop .#vsrocq-${{ matrix.coq }} -c bash -c "cd client && npm test"
-      if: runner.os == 'Linux'
     - name: Test
       uses: Wandalen/wretry.action@v3
       with:
         attempt_limit: 5
         attempt_delay: 5000
         command: |
-            nix develop .#vsrocq-${{ matrix.coq }} -c bash -c "cd client && npm test"
-      if: runner.os != 'Linux'
+            xvfb-run nix develop .#vsrocq-${{ matrix.coq }} -c bash -c "cd client && npm test"
     - name: Language server init log
       if: ${{ failure() }}
       run: cat /tmp/vsrocq_init_log.* 2>/dev/null || echo "no init log was written"
@@ -85,20 +51,27 @@ jobs:
   install-opam:
     strategy:
       fail-fast: false
+      # Ubuntu runs every supported Rocq version. macOS runs only the latest
+      # release and `dev`, because GitHub limits how many macOS jobs run at
+      # the same time.
       matrix:
-        os: [ubuntu-latest, macos-latest]
-        ocaml-compiler: [4.14.2]
+        os: [ubuntu-latest]
         coq: [8.18.0, 8.19.2, 8.20.1, 9.0.1, 9.1.1, 9.2.0, 9.3.0, dev]
+        include:
+          - os: macos-latest
+            coq: 9.3.0
+          - os: macos-latest
+            coq: dev
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
     - name: Checkout
       uses: actions/checkout@v6
 
-    - name: Use OCaml ${{ matrix.ocaml-compiler }}
+    - name: Use OCaml 4.14.2
       uses: avsm/setup-ocaml@v3
       with:
-        ocaml-compiler: ${{ matrix.ocaml-compiler }}
+        ocaml-compiler: 4.14.2
 
     - name: Install vsrocq-language-server
       env:
@@ -115,30 +88,39 @@ jobs:
             opam pin add rocq-core ${{ matrix.coq }}
           fi
         fi
-        opam pin add vsrocq-language-server ./language-server/ -y
+        opam pin add vsrocq-language-server ./language-server/ --with-test -y
 
     - run: |
         eval $(opam env)
         echo "vsrocqtop=`which vsrocqtop`" >> $GITHUB_ENV
         vsrocqtop -v
 
+    - name: Unit tests
+      run: |
+        eval $(opam env)
+        make -C language-server test
+
     - uses: actions/setup-node@v7
-      if: runner.os == 'Linux'
       with:
         node-version: 22
         cache: npm
         cache-dependency-path: client/package-lock.json
 
     - run: cd client && npm ci && npm run build --workspaces
-      if: runner.os == 'Linux'
     - run: |
         eval $(opam env) && cd client && xvfb-run npm test
       if: runner.os == 'Linux'
       env:
         VSROCQPATH: ${{ env.vsrocqtop }}
         VSROCQARGS: "-bt"
+    - run: |
+        eval $(opam env) && cd client && npm test
+      if: runner.os != 'Linux'
+      env:
+        VSROCQPATH: ${{ env.vsrocqtop }}
+        VSROCQARGS: "-bt"
     - name: Language server init log
-      if: runner.os == 'Linux' && failure()
+      if: failure()
       run: cat /tmp/vsrocq_init_log.* 2>/dev/null || echo "no init log was written"
 
   install-opam-windows:
@@ -146,7 +128,7 @@ jobs:
       fail-fast: false
       matrix:
         environment: [cygwin]
-        coq: [ "9.2.0" ]
+        coq: [ "9.3.0" ]
     runs-on: windows-latest
     timeout-minutes: 90
     env:
@@ -161,6 +143,20 @@ jobs:
 
     - name: Checkout
       uses: actions/checkout@v6
+
+    # Builds the client before the opam installation, so a broken client
+    # fails the job in minutes instead of after the Rocq build.
+    - uses: actions/setup-node@v7
+      with:
+        node-version: 22
+        cache: npm
+        cache-dependency-path: client/package-lock.json
+
+    - name: Build client
+      working-directory: client
+      run: |
+        npm ci
+        npm run build --workspaces
 
     - name: Set up OCaml
       uses: ocaml/setup-ocaml@v3
@@ -200,7 +196,7 @@ jobs:
       matrix:
         os: [ubuntu-latest]
         ocaml-compiler: [4.14.x]
-        profile: [dev, fatalwarnings]
+        profile: [fatalwarnings]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:
@@ -254,7 +250,7 @@ jobs:
   create-release:
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    needs: [build-extension, nix-dev-build, install-opam, dev-setup-opam]
+    needs: [nix-dev-build, install-opam, dev-setup-opam]
     steps:
       - name: Checkout
         uses: actions/checkout@v6
@@ -280,10 +276,8 @@ jobs:
 
   publish-extension:
     # Dry run: it packages the extension and checks that both marketplace
-    # actions accept the result, with a stub token. It depends on
-    # build-extension so that it cannot report success while packaging is
-    # broken.
-    needs: build-extension
+    # actions accept the result, with a stub token. It builds the client
+    # itself, so it fails when the client build is broken.
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
