@@ -96,6 +96,7 @@ interface RocqInfo {
     ocamlVersion: string;
 }
 
+// @since 2.5.2
 interface ExperimentalCapabilities {
     rocq: RocqInfo;
 }
@@ -144,10 +145,10 @@ The current list of supported requests is the following:
 Requests to check at some point are currently implemented as notifications (see [Client to Server notifications](#client-to-server)).
 
 ### `prover/search`
-
 Runs Rocq `Search` on a given input. The (current) response is always `null`.
 
 ``` typescript
+// @since 2.3.0
 interface SearchRocqRequest {
     // For instance a UUID. Results use it to reference the matching request.
     id: string;
@@ -167,6 +168,7 @@ Listen to the [`prover/searchResult`](#proversearchresult) notification for the 
 Synchronous request.
 
 ```typescript
+// @since 2.3.0
 interface CheckRocqRequest {
     textDocument: VersionedTextDocumentIdentifier;
     pattern: string;
@@ -179,6 +181,7 @@ type CheckRocqResponse = PpString;
 ### `prover/about`
 Synchronous request.
 ```typescript
+// @since 2.3.0
 interface AboutRocqRequest {
     textDocument: VersionedTextDocumentIdentifier;
     pattern: string;
@@ -191,6 +194,7 @@ type AboutRocqResponse = PpString;
 ### `prover/locate`
 Synchronous request.
 ```typescript
+// @since 2.3.0
 interface LocateRocqRequest {
     textDocument: VersionedTextDocumentIdentifier;
     pattern: string;
@@ -203,6 +207,7 @@ type LocateRocqResponse = PpString;
 ### `prover/print`
 Synchronous request.
 ```typescript
+// @since 2.3.0
 interface PrintRocqRequest {
     textDocument: VersionedTextDocumentIdentifier;
     pattern: string;
@@ -213,7 +218,6 @@ type PrintRocqResponse = PpString;
 ```
 
 ### `prover/resetRocq`
-
 Resets the document to its initial Rocq state and discards the checking results.
 The server parses the document again, and its `Require` commands load the dependencies again when checking reaches them.
 Printing flag overrides are kept.
@@ -221,17 +225,18 @@ The response is `null`.
 Listen to [`prover/updateHighlights`](#proverupdatehighlights) and `textDocument/publishDiagnostics` for the new state.
 
 ```typescript
+// @since 2.3.0
 interface ResetRocqRequest {
     textDocument: TextDocumentIdentifier;
 }
 ```
 
 ### `prover/documentProofs`
-
 Lists the proofs of the document, with the statement and the proof script of each one.
 If the document is still being parsed, the server answers with a `ServerCancelled` error (`-32802`).
 
 ```typescript
+// @since 2.3.0
 interface DocumentProofsRequest {
     textDocument: TextDocumentIdentifier;
 }
@@ -245,6 +250,7 @@ type ProofStep = {
     range: Range;
     tactic: string;
     // error attached to this step, if any; diagnostics are canonical
+    // @since 2.5.2
     checkingError: Nullable<PpString>;
 };
 
@@ -256,8 +262,10 @@ interface ProofBlock {
     //  Qed. -> 'Opaque'
     //  Abort. -> 'Drop'
     //  no terminator -> null
+    // @since 2.5.2
     qedType: Nullable<'Axiom' | 'Defined' | 'Opaque' | 'Drop'>;
     // true when the whole block has been processed (not a "proved" flag)
+    // @since 2.5.2
     fullyChecked: boolean;
 }
 
@@ -267,11 +275,11 @@ interface DocumentProofsResponse {
 ```
 
 ### `prover/documentState`
-
 Returns the server's internal state of the document as text, for debugging.
 The format of the text is not specified.
 
 ```typescript
+// @since 2.3.0
 interface DocumentStateRequest {
     textDocument: TextDocumentIdentifier;
 }
@@ -282,10 +290,10 @@ interface DocumentStateResponse {
 ```
 
 ### `prover/printingOptions`
-
 Lists the Rocq printing flags (`Printing ...` options with a boolean value) and their values in the Rocq state at a position.
 
 ```typescript
+// @since 2.5.2
 interface PrintingOptionsRequest {
     textDocument: VersionedTextDocumentIdentifier;
     position: Position;
@@ -305,7 +313,6 @@ interface PrintingOptionsResponse {
 ```
 
 ### `prover/setPrintingOption`
-
 Overrides a Rocq printing flag for the whole document.
 The override applies to what the server prints: goals, query results and hovers.
 It does not change how the document is checked.
@@ -313,6 +320,7 @@ The response is `null`, or a `RequestFailed` error for a name that is not a prin
 Listen to [`prover/proofView`](#proverproofview) for the goals printed with the new value.
 
 ```typescript
+// @since 2.5.2
 interface SetPrintingOptionRequest {
     textDocument: TextDocumentIdentifier;
     // For instance "Printing All"
@@ -322,12 +330,12 @@ interface SetPrintingOptionRequest {
 ```
 
 ### `prover/resetPrintingOptions`
-
 Removes all the printing flag overrides of the document.
 The response is `null`.
 Listen to [`prover/proofView`](#proverproofview) for the goals printed without the overrides.
 
 ```typescript
+// @since 2.5.2
 interface ResetPrintingOptionsRequest {
     textDocument: TextDocumentIdentifier;
 }
@@ -351,6 +359,7 @@ The `proof.pointInterpretationMode` setting decides where checking stops:
 - `1` (`NextCommand`): after the sentence that contains the position. Between two sentences, it behaves like `Cursor`.
 
 ``` typescript
+// @since 2.3.0
 interface interpretToPoint {
     // Document
     textDocument: VersionedTextDocumentIdentifier;
@@ -365,6 +374,7 @@ Listen to [`prover/updateHighlights`](#proverupdatehighlights) for progress and 
 Checks one more sentence, after the last checked one.
 
 ``` typescript
+// @since 2.3.0
 interface stepForward {
     // Document
     textDocument: VersionedTextDocumentIdentifier;
@@ -375,6 +385,7 @@ Listen to [`prover/moveCursor`](#provermovecursor) for the new position, [`prove
 #### `prover/stepBackward`
 Moves back one sentence, before the last checked one.
 ``` typescript
+// @since 2.3.0
 interface stepBackward {
     // Document
     textDocument: VersionedTextDocumentIdentifier;
@@ -385,6 +396,7 @@ Listen to [`prover/moveCursor`](#provermovecursor) for the new position, [`prove
 #### `prover/interpretToEnd`
 Checks the whole document.
 ``` typescript
+// @since 2.3.0
 interface interpretToEnd {
     // Document
     textDocument: VersionedTextDocumentIdentifier;
@@ -397,6 +409,7 @@ Listen to [`prover/updateHighlights`](#proverupdatehighlights) for progress and 
 Stops the checking in progress for the document.
 
 ``` typescript
+// @since 2.5.0
 interface interrupt {
     // Document
     textDocument: VersionedTextDocumentIdentifier;
@@ -416,10 +429,10 @@ The current list of notifications the server sends is the following:
 - `prover/debugMessage`: One line of the server's log
 
 #### `prover/updateHighlights`
-
 These highlights correspond to what traditionally has been coloured in, e.g. RocqIDE, to show what is being processed or what has been checked by Rocq.
 
 ``` typescript
+// @since 2.3.0
 interface UpdateHighlightsNotification {
     //Document identifier
     uri: Uri;
@@ -431,7 +444,6 @@ interface UpdateHighlightsNotification {
 ```
 
 #### `prover/proofView`
-
 Notifies the goals and messages at a sentence.
 The `goals.ppmode` setting decides which fields the server fills:
 - `"Pp"` (default): `proof` and `messages`, with [`PpString`](#common-types)s to display the goals with syntactic coloration. `pp_proof` is `null` and `pp_messages` is `[]`.
@@ -481,6 +493,7 @@ interface StringProofViewGoals {
     unfocusedGoals: StringGoal[];
 }
 
+// @since 2.3.0
 interface ProofViewNotification {
     // The range of the sentence the goals belong to
     range: Range;
@@ -495,10 +508,10 @@ interface ProofViewNotification {
 ```
 
 #### `prover/moveCursor`
-
 Sent after a [`prover/stepForward`](#proverstepforward) or [`prover/stepBackward`](#proverstepbackward) notification, and when checking stops at an error with `proof.block` set.
 
 ```typescript
+// @since 2.3.0
 interface MoveCursorNotification {
     uri: Uri;
     range: Range;
@@ -506,10 +519,10 @@ interface MoveCursorNotification {
 ```
 
 #### `prover/searchResult`
-
 Sent once per result of a [`prover/search`](#proversearch) request.
 
 ```typescript
+// @since 2.3.0
 interface SearchRocqResult {
     // The id of the search request this result belongs to
     id: string;
@@ -521,12 +534,12 @@ interface SearchRocqResult {
 ```
 
 #### `prover/blockOnError`
-
 Sent when checking stops at an error, with `proof.block` set.
 The range is the range of the sentence that failed.
 The server also sends [`prover/moveCursor`](#provermovecursor) to the location of the error.
 
 ```typescript
+// @since 2.3.0
 interface BlockOnErrorNotification {
     uri: Uri;
     range: Range;
@@ -534,12 +547,12 @@ interface BlockOnErrorNotification {
 ```
 
 #### `prover/debugMessage`
-
 One line of the server's log.
 Info and error lines are always sent.
 Debug lines are sent only for the components enabled with the server's `-vsrocq-d` option.
 
 ```typescript
+// @since 2.3.0
 interface DebugMessageNotification {
     message: string;
 }
