@@ -11,6 +11,15 @@
   static_callgraph_whitelist.txt
   (glob_files ../../dm/.dm.objs/byte/*.cmt)))
 
+; On Rocq 8.x, jump_to_definition is a stub, so the call graph differs.
+(cram
+ (applies_to run)
+ (enabled_if
+  (and
+   (<> "@@ROCQVERSION@@" "8.18")
+   (<> "@@ROCQVERSION@@" "8.19")
+   (<> "@@ROCQVERSION@@" "8.20"))))
+
 (cram
  (applies_to collision)
  (deps (glob_files collision/.collision.objs/byte/*.cmt)))

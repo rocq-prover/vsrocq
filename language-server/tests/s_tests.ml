@@ -50,8 +50,15 @@ let %test_unit "schedule: transparent lemma" =
   [%test_eq: sentence_id] e s4.id;
   ()
 
+(* Rocq 8.x names the library Coq and uses the Derive ... SuchThat ... As syntax. *)
+[%%if rocq = "8.18" || rocq = "8.19" || rocq = "8.20"]
+let derive_text = "From Coq Require Import Derive. Derive x SuchThat (x = 1) As a. Proof. subst x; reflexivity. Qed."
+[%%else]
+let derive_text = "From Corelib Require Import Derive. Derive x in (x = 1) as a. Proof. subst x; reflexivity. Qed."
+[%%endif]
+
 let %test_unit "schedule: opener without opacity guarantee" =
-  let st = dm_init_and_parse_test_doc ()~text:"From Corelib Require Import Derive. Derive x in (x = 1) as a. Proof. subst x; reflexivity. Qed." in
+  let st = dm_init_and_parse_test_doc ()~text:derive_text in
   let st, (s1, (s2, (s3, (s4, (s5, ()))))) = dm_parse st (P(P(P(P(P O))))) in
   let init, e = task st s5.id Exec in
   [%test_eq: sentence_id option] (Some s4.id) init;
