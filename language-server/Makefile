@@ -62,7 +62,7 @@ build: $(DUNE_IN_FILES)
 .PHONY: build
 
 test: $(DUNE_IN_FILES)
-	ROCQLIB=`rocq -where 2>/dev/null | tr -d '\r'` COQLIB=`coqc -where 2>/dev/null | tr -d '\r'` \
+	ROCQLIB=`rocq c -where 2>/dev/null | tr -d '\r'` COQLIB=`coqc -where 2>/dev/null | tr -d '\r'` \
 	$(call dune_no_stop,runtest)
 .PHONY: test
 
