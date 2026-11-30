@@ -5,6 +5,7 @@ language/dune
 protocol/dune
 vsrocqtop/dune
 tests/dune
+tests/callgraph/dune
 benches/dune
 */vsrocq_config.mlh
 *.install
