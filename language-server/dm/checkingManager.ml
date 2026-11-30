@@ -673,13 +673,20 @@ let handle_event ~uri ~printing document st ev =
         | String -> ([], get_string_messages document id)
       in
       let range = Document.range_of_id document id in
-      let params = Notification.Server.ProofViewParams.{ proof; messages; pp_proof; pp_messages; struct_proof; struct_messages=messages; range } in
-      let notification = Notification.Server.ProofView params in
+      let notification =
+        match pp_mode with
+        | Pp | String ->
+          let params = Notification.Server.ProofViewParams.{ proof; messages; pp_proof; pp_messages; range } in
+          Notification.Server.ProofView params
+        | Structured ->
+          let params = Notification.Server.StructuredProofViewParams.{ proof=struct_proof; messages; range } in
+          Notification.Server.StructuredProofView params
+      in
       ([], make_handled_event ~notification ())
   | SendProofView _ ->
       let params =
         Notification.Server.ProofViewParams.
-          { proof = None; pp_proof = None; messages = []; pp_messages = []; struct_proof = None; struct_messages = []; range = Range.top () }
+          { proof = None; pp_proof = None; messages = []; pp_messages = []; range = Range.top () }
       in
       let notification = Notification.Server.ProofView params in
       ([], make_handled_event ~notification ())
