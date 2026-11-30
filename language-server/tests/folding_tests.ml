@@ -300,11 +300,15 @@ End M.|} in
   assert_has_folding_range ~kind:Lsp.Types.FoldingRangeKind.Region ~startLine:0 ~endLine:4 ranges;
   assert_has_folding_range ~kind:Lsp.Types.FoldingRangeKind.Region ~startLine:1 ~endLine:3 ranges
 
+(* The parser records comments only since Rocq 8.20. *)
+[%%if rocq = "8.18" || rocq = "8.19"]
+[%%else]
 let%test_unit "folding.multiline_comment" =
   folding_ranges_of {|(* one
 two *)
 Check nat.|}
   |> assert_has_folding_range ~kind:Lsp.Types.FoldingRangeKind.Comment ~startLine:0 ~endLine:1
+[%%endif]
 
 let%test_unit "folding.single_line_ranges_filtered" =
   let ranges = folding_ranges_of {|Definition x := true.
