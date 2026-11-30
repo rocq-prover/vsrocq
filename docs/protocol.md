@@ -1,8 +1,80 @@
-# LSP
+# Rocq Language Server Protocol
 
-vsrocq uses the [language server protocol](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/). 
+VsRocq follows version 3.17 of the [language server protocol](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/).
+This document describes the protocol of VsRocq 2.5.1.
+We implement a few custom requests and notifications, which we detail here.
 
-We implement a few custom verbs that we detail here.
+- [Standard Protocol Support](#standard-protocol-support)
+- [Initialization](#initialization)
+- [Common types](#common-types)
+- [Rocq LSP Requests](#rocq-lsp-requests)
+  - [`prover/search`](#proversearch)
+  - [`prover/check`](#provercheck)
+  - [`prover/about`](#proverabout)
+  - [`prover/locate`](#proverlocate)
+  - [`prover/print`](#proverprint)
+  - [`prover/resetRocq`](#proverresetrocq)
+  - [`prover/documentProofs`](#proverdocumentproofs)
+  - [`prover/documentState`](#proverdocumentstate)
+  - [`prover/printingOptions`](#proverprintingoptions)
+  - [`prover/setPrintingOption`](#proversetprintingoption)
+  - [`prover/resetPrintingOptions`](#proverresetprintingoptions)
+- [Rocq LSP Notifications](#rocq-lsp-notifications)
+  - [Client to server](#client-to-server)
+    - [`prover/interpretToPoint`](#proverinterprettopoint)
+    - [`prover/stepForward`](#proverstepforward)
+    - [`prover/stepBackward`](#proverstepbackward)
+    - [`prover/interpretToEnd`](#proverinterprettoend)
+    - [`prover/interrupt`](#proverinterrupt)
+  - [Server to client](#server-to-client)
+    - [`prover/updateHighlights`](#proverupdatehighlights)
+    - [`prover/proofView`](#proverproofview)
+    - [`prover/moveCursor`](#provermovecursor)
+    - [`prover/searchResult`](#proversearchresult)
+    - [`prover/blockOnError`](#proverblockonerror)
+    - [`prover/debugMessage`](#proverdebugmessage)
+- [Configuration](#configuration)
+- [External Extension API](#external-extension-api)
+
+## Standard Protocol Support
+
+The server answers any request not listed here with a `RequestFailed` error and ignores any notification not listed here.
+
+| Feature | Status | Notes |
+|---|---|---|
+| `initialize`, `initialized`, `shutdown`, `exit` | ✅ | See [Initialization](#initialization). |
+| `textDocument/didOpen`, `didChange`, `didClose` | ✅ | Incremental sync. Every change must include a range; full-text changes are not supported. |
+| `textDocument/completion` | ✅ | Experimental, see [Configuration](#configuration). |
+| `textDocument/hover` | ✅ | |
+| `textDocument/definition` | ✅ | Rocq 9.0 and later only. Not advertised on Rocq 8.18 to 8.20. |
+| `textDocument/documentHighlight` | ✅ | |
+| `textDocument/documentSymbol` | ✅ | |
+| `textDocument/foldingRange` | ✅ | |
+| `textDocument/selectionRange` | ✅ | |
+| `textDocument/publishDiagnostics` | ✅ | See [Settings for diagnostics](#settings-for-diagnostics). |
+| `workspace/didChangeConfiguration` | ✅ | See [Configuration](#configuration). |
+| `workspace/configuration` | ⚠️ | Sent after `initialize`, but the server discards the client's reply. Settings only take effect through `initializationOptions` and `workspace/didChangeConfiguration`. |
+| `window/showMessage` | ✅ | Errors only, for instance when opening a document fails. |
+| `$/cancelRequest`, `$/setTrace`, `$/logTrace`, `$/progress` | ❌ | |
+| `completionItem/resolve` | ❌ | |
+| `textDocument/willSave`, `willSaveWaitUntil`, `didSave` | ❌ | |
+| Notebook document synchronization | ❌ | |
+| `textDocument/declaration`, `typeDefinition`, `implementation`, `references` | ❌ | |
+| Call hierarchy, type hierarchy | ❌ | |
+| `textDocument/codeAction` | ❌ | |
+| `textDocument/rename`, `prepareRename`, `linkedEditingRange` | ❌ | |
+| `textDocument/formatting`, `rangeFormatting`, `onTypeFormatting` | ❌ | |
+| `textDocument/signatureHelp` | ❌ | |
+| `textDocument/codeLens`, `documentLink`, `documentColor` | ❌ | |
+| `textDocument/semanticTokens` | ❌ | The custom [`prover/updateHighlights`](#proverupdatehighlights) notification covers checking progress. |
+| `textDocument/inlayHint`, `inlineValue`, `moniker` | ❌ | |
+| `textDocument/diagnostic`, `workspace/diagnostic` | ❌ | Diagnostics are push only. |
+| `workspace/symbol`, `executeCommand`, `applyEdit` | ❌ | |
+| `workspace/workspaceFolders`, `didChangeWorkspaceFolders`, `didChangeWatchedFiles` | ❌ | |
+| File operations (`workspace/willCreateFiles` and similar) | ❌ | |
+| `window/showMessageRequest`, `showDocument`, `workDoneProgress/create` | ❌ | |
+| `window/logMessage` | ❌ | The server sends debug output through the custom `prover/debugMessage` notification. |
+
 
 ## Initialization
 
@@ -24,72 +96,543 @@ interface RocqInfo {
     ocamlVersion: string;
 }
 
+// @since 2.5.2
 interface ExperimentalCapabilities {
     rocq: RocqInfo;
 }
 ```
 
-## Configuration 
+## Common types
 
-We handle the `workspace/configuration` and `workspace/didChangeConfiguration` notifications. 
-The settings that get sent to the server are as follows: 
+Several requests and notifications return Rocq output as a `PpString`.
+It is a nested array that keeps Rocq's layout boxes and syntax tags, so a client can display it with syntactic coloration.
+
+```typescript
+type PpTag = string;
+
+type BlockType =
+  | ["Pp_hbox"]
+  | ["Pp_vbox", integer]
+  | ["Pp_hvbox", integer]
+  | ["Pp_hovbox", integer];
+
+type PpString =
+  | ["Ppcmd_empty"]
+  | ["Ppcmd_string", string]
+  | ["Ppcmd_glue", PpString[]]
+  | ["Ppcmd_box", BlockType, PpString]
+  | ["Ppcmd_tag", PpTag, PpString]
+  | ["Ppcmd_print_break", integer, integer]
+  | ["Ppcmd_force_newline"]
+  | ["Ppcmd_comment", string[]];
+```
+
+## Rocq LSP Requests
+
+The current list of supported requests is the following:
+- `prover/search`: Runs Rocq `Search` on a given input
+- `prover/check`: Runs Rocq `Check` on a given input
+- `prover/about`: Runs Rocq `About` on a given input
+- `prover/locate`: Runs Rocq `Locate` on a given input
+- `prover/print`: Runs Rocq `Print` on a given input
+- `prover/resetRocq`: Resets a document to its initial Rocq state
+- `prover/documentProofs`: Lists the proofs of a document and their proof scripts
+- `prover/documentState`: Returns the server's internal state of a document, for debugging
+- `prover/printingOptions`: Lists the Rocq printing flags and their values
+- `prover/setPrintingOption`: Overrides a Rocq printing flag for a document
+- `prover/resetPrintingOptions`: Removes the printing flag overrides of a document
+
+Requests to check at some point are currently implemented as notifications (see [Client to Server notifications](#client-to-server)).
+
+### `prover/search`
+Runs Rocq `Search` on a given input. The (current) response is always `null`.
+
+``` typescript
+// @since 2.3.0
+interface SearchRocqRequest {
+    // For instance a UUID. Results use it to reference the matching request.
+    id: string;
+    textDocument: VersionedTextDocumentIdentifier;
+    // The pattern to use for the Rocq search command
+    pattern: string;
+    // Position used to decide the Rocq state where the search should run.
+    // The server uses the state of the sentence that ends right before this position.
+    // If that sentence has not been checked, it uses the initial state.
+    position: Position;
+}
+```
+
+Listen to the [`prover/searchResult`](#proversearchresult) notification for the results. The server sends one notification per result, each with the `id` of the request.
+
+### `prover/check`
+Synchronous request.
+
+```typescript
+// @since 2.3.0
+interface CheckRocqRequest {
+    textDocument: VersionedTextDocumentIdentifier;
+    pattern: string;
+    position: Position;
+};
+
+type CheckRocqResponse = PpString;
+```
+
+### `prover/about`
+Synchronous request.
+```typescript
+// @since 2.3.0
+interface AboutRocqRequest {
+    textDocument: VersionedTextDocumentIdentifier;
+    pattern: string;
+    position: Position;
+}
+
+type AboutRocqResponse = PpString;
+```
+
+### `prover/locate`
+Synchronous request.
+```typescript
+// @since 2.3.0
+interface LocateRocqRequest {
+    textDocument: VersionedTextDocumentIdentifier;
+    pattern: string;
+    position: Position;
+};
+
+type LocateRocqResponse = PpString;
+```
+
+### `prover/print`
+Synchronous request.
+```typescript
+// @since 2.3.0
+interface PrintRocqRequest {
+    textDocument: VersionedTextDocumentIdentifier;
+    pattern: string;
+    position: Position;
+};
+
+type PrintRocqResponse = PpString;
+```
+
+### `prover/resetRocq`
+Resets the document to its initial Rocq state and discards the checking results.
+The server parses the document again, and its `Require` commands load the dependencies again when checking reaches them.
+Printing flag overrides are kept.
+The response is `null`.
+Listen to [`prover/updateHighlights`](#proverupdatehighlights) and `textDocument/publishDiagnostics` for the new state.
+
+```typescript
+// @since 2.3.0
+interface ResetRocqRequest {
+    textDocument: TextDocumentIdentifier;
+}
+```
+
+### `prover/documentProofs`
+Lists the proofs of the document, with the statement and the proof script of each one.
+If the document is still being parsed, the server answers with a `ServerCancelled` error (`-32802`).
+
+```typescript
+// @since 2.3.0
+interface DocumentProofsRequest {
+    textDocument: TextDocumentIdentifier;
+}
+
+type ProofStatement = {
+    range: Range;
+    statement: string;
+};
+
+type ProofStep = {
+    range: Range;
+    tactic: string;
+    // error attached to this step, if any; diagnostics are canonical
+    // @since 2.5.2
+    checkingError: Nullable<PpString>;
+};
+
+interface ProofBlock {
+    statement: ProofStatement;
+    range: Range;
+    steps: ProofStep[];
+    // how the proof is terminated, for instance:
+    //  Qed. -> 'Opaque'
+    //  Abort. -> 'Drop'
+    //  no terminator -> null
+    // @since 2.5.2
+    qedType: Nullable<'Axiom' | 'Defined' | 'Opaque' | 'Drop'>;
+    // true when the whole block has been processed (not a "proved" flag)
+    // @since 2.5.2
+    fullyChecked: boolean;
+}
+
+interface DocumentProofsResponse {
+    proofs: ProofBlock[];
+}
+```
+
+### `prover/documentState`
+Returns the server's internal state of the document as text, for debugging.
+The format of the text is not specified.
+
+```typescript
+// @since 2.3.0
+interface DocumentStateRequest {
+    textDocument: TextDocumentIdentifier;
+}
+
+interface DocumentStateResponse {
+    document: string;
+}
+```
+
+### `prover/printingOptions`
+Lists the Rocq printing flags (`Printing ...` options with a boolean value) and their values in the Rocq state at a position.
+
+```typescript
+// @since 2.5.2
+interface PrintingOptionsRequest {
+    textDocument: VersionedTextDocumentIdentifier;
+    position: Position;
+}
+
+interface PrintingOption {
+    // For instance "Printing All"
+    name: string;
+    value: boolean;
+    // true when prover/setPrintingOption set this flag for the document
+    overridden: boolean;
+}
+
+interface PrintingOptionsResponse {
+    options: PrintingOption[];
+}
+```
+
+### `prover/setPrintingOption`
+Overrides a Rocq printing flag for the whole document.
+The override applies to what the server prints: goals, query results and hovers.
+It does not change how the document is checked.
+The response is `null`, or a `RequestFailed` error for a name that is not a printing flag.
+Listen to [`prover/proofView`](#proverproofview) for the goals printed with the new value.
+
+```typescript
+// @since 2.5.2
+interface SetPrintingOptionRequest {
+    textDocument: TextDocumentIdentifier;
+    // For instance "Printing All"
+    name: string;
+    value: boolean;
+}
+```
+
+### `prover/resetPrintingOptions`
+Removes all the printing flag overrides of the document.
+The response is `null`.
+Listen to [`prover/proofView`](#proverproofview) for the goals printed without the overrides.
+
+```typescript
+// @since 2.5.2
+interface ResetPrintingOptionsRequest {
+    textDocument: TextDocumentIdentifier;
+}
+```
+
+## Rocq LSP Notifications
+
+### Client to server
+
+The current list of notifications the client sends is the following:
+- `prover/interpretToPoint`: Checks the document up to a given position.
+- `prover/stepForward`: Checks one more sentence, after the last checked one.
+- `prover/stepBackward`: Moves back one sentence, before the last checked one.
+- `prover/interpretToEnd`: Checks the whole document.
+- `prover/interrupt`: Stops the checking in progress for the document.
+
+#### `prover/interpretToPoint`
+Checks the document up to a given position.
+The `proof.pointInterpretationMode` setting decides where checking stops:
+- `0` (`Cursor`, default): after the last sentence that ends before the position.
+- `1` (`NextCommand`): after the sentence that contains the position. Between two sentences, it behaves like `Cursor`.
+
+``` typescript
+// @since 2.3.0
+interface interpretToPoint {
+    // Document
+    textDocument: VersionedTextDocumentIdentifier;
+    // The position up to where Rocq should check
+    position: Position;
+}
+```
+
+Listen to [`prover/updateHighlights`](#proverupdatehighlights) for progress and to [`prover/proofView`](#proverproofview) for the goals.
+
+#### `prover/stepForward`
+Checks one more sentence, after the last checked one.
+
+``` typescript
+// @since 2.3.0
+interface stepForward {
+    // Document
+    textDocument: VersionedTextDocumentIdentifier;
+}
+```
+Listen to [`prover/moveCursor`](#provermovecursor) for the new position, [`prover/updateHighlights`](#proverupdatehighlights) for progress and [`prover/proofView`](#proverproofview) for the goals.
+
+#### `prover/stepBackward`
+Moves back one sentence, before the last checked one.
+``` typescript
+// @since 2.3.0
+interface stepBackward {
+    // Document
+    textDocument: VersionedTextDocumentIdentifier;
+}
+```
+Listen to [`prover/moveCursor`](#provermovecursor) for the new position, [`prover/updateHighlights`](#proverupdatehighlights) for progress and [`prover/proofView`](#proverproofview) for the goals.
+
+#### `prover/interpretToEnd`
+Checks the whole document.
+``` typescript
+// @since 2.3.0
+interface interpretToEnd {
+    // Document
+    textDocument: VersionedTextDocumentIdentifier;
+}
+```
+Listen to [`prover/updateHighlights`](#proverupdatehighlights) for progress and to [`prover/proofView`](#proverproofview) for the goals.
+
+
+#### `prover/interrupt`
+Stops the checking in progress for the document.
+
+``` typescript
+// @since 2.5.0
+interface interrupt {
+    // Document
+    textDocument: VersionedTextDocumentIdentifier;
+}
+```
+
+No notification of its own.
+
+### Server to client
+
+The current list of notifications the server sends is the following:
+- `prover/updateHighlights`: For providing highlights which reflect the current internal state of VsRocq
+- `prover/proofView`:
+- `prover/moveCursor`: To inform the client to move the cursor, for instance, when working in manual mode
+- `prover/searchResult`: One result of a [`prover/search`](#proversearch) request
+- `prover/blockOnError`: Checking stopped at an error
+- `prover/debugMessage`: One line of the server's log
+
+#### `prover/updateHighlights`
+These highlights correspond to what traditionally has been coloured in, e.g. RocqIDE, to show what is being processed or what has been checked by Rocq.
+
+``` typescript
+// @since 2.3.0
+interface UpdateHighlightsNotification {
+    //Document identifier
+    uri: Uri;
+    // The ranges of lines of code currently being processed by the server
+    processingRange: Range[];
+    // The ranges of lines of code that have been processed by the server
+    processedRange: Range[];
+}
+```
+
+#### `prover/proofView`
+Notifies the goals and messages at a sentence.
+The `goals.ppmode` setting decides which fields the server fills:
+- `"Pp"` (default): `proof` and `messages`, with [`PpString`](#common-types)s to display the goals with syntactic coloration. `pp_proof` is `null` and `pp_messages` is `[]`.
+- `"String"`: `pp_proof` and `pp_messages`, with plain strings. `proof` is `null` and `messages` is `[]`.
+
+```typescript
+// A Rocq goal and its corresponding hypotheses
+interface Goal {
+    id: integer;
+    name: Nullable<string>;
+    goal: PpString;
+    hypotheses: PpString[];
+}
+
+interface ProofViewGoals {
+    goals: Goal[];
+    shelvedGoals: Goal[];
+    givenUpGoals: Goal[];
+    unfocusedGoals: Goal[];
+}
+
+// Values of the LSP DiagnosticSeverity
+enum MessageSeverity {
+    Error = 1,
+    Warning = 2,
+    Information = 3
+}
+type RocqMessage = [MessageSeverity, PpString];
+
+interface StringHypothesis {
+    ids: string[];
+    body: Nullable<string>;
+    _type: string;
+}
+
+interface StringGoal {
+    id: integer;
+    name: Nullable<string>;
+    goal: string;
+    hypotheses: StringHypothesis[];
+}
+
+interface StringProofViewGoals {
+    goals: StringGoal[];
+    shelvedGoals: StringGoal[];
+    givenUpGoals: StringGoal[];
+    unfocusedGoals: StringGoal[];
+}
+
+// @since 2.3.0
+interface ProofViewNotification {
+    // The range of the sentence the goals belong to
+    range: Range;
+    // "Pp" mode. null when no proof is open after the sentence at range,
+    // or when computing the goals takes more than 1 s
+    proof: Nullable<ProofViewGoals>;
+    messages: RocqMessage[];
+    // "String" mode. null in the same cases as proof
+    pp_proof: Nullable<StringProofViewGoals>;
+    pp_messages: [MessageSeverity, string][];
+}
+```
+
+#### `prover/moveCursor`
+Sent after a [`prover/stepForward`](#proverstepforward) or [`prover/stepBackward`](#proverstepbackward) notification, and when checking stops at an error with `proof.block` set.
+
+```typescript
+// @since 2.3.0
+interface MoveCursorNotification {
+    uri: Uri;
+    range: Range;
+}
+```
+
+#### `prover/searchResult`
+Sent once per result of a [`prover/search`](#proversearch) request.
+
+```typescript
+// @since 2.3.0
+interface SearchRocqResult {
+    // The id of the search request this result belongs to
+    id: string;
+    // The name of the relevant search result (theorem or lemma or etc... in Rocq)
+    name: PpString;
+    // The statement of the relevant search result
+    statement: PpString;
+}
+```
+
+#### `prover/blockOnError`
+Sent when checking stops at an error, with `proof.block` set.
+The range is the range of the sentence that failed.
+The server also sends [`prover/moveCursor`](#provermovecursor) to the location of the error.
+
+```typescript
+// @since 2.3.0
+interface BlockOnErrorNotification {
+    uri: Uri;
+    range: Range;
+}
+```
+
+#### `prover/debugMessage`
+One line of the server's log.
+Info and error lines are always sent.
+Debug lines are sent only for the components enabled with the server's `-vsrocq-d` option.
+
+```typescript
+// @since 2.3.0
+interface DebugMessageNotification {
+    message: string;
+}
+```
+
+
+## Configuration
+
+We handle the `workspace/configuration` and `workspace/didChangeConfiguration` notifications.
+The settings that get sent to the server are as follows:
 
 ### Settings for checking proofs
 
 ```typescript
 
 enum DelegationMode {
-    none: "None", 
+    none: "None",
     skip: "Skip",
     delegate: "Delegate"
 }
 
 enum Mode {
-    Manual: 0, 
+    Manual: 0,
     Continuous
 }
 
+enum PointInterpretationMode {
+    Cursor: 0,
+    NextCommand
+}
+
 interface Proof {
-    //Delegation mode 
+    //Delegation mode
     delegate: DelegationMode
     //Number of workers if relevant
     workers: int
-    //Proof checking mode 
+    //Proof checking mode
     mode: Mode
+    //Where prover/interpretToPoint stops checking
+    pointInterpretationMode: PointInterpretationMode
 }
 ```
 
-### Settings for the goal view
+### Settings for `prover/proofView`
 
 ```typescript
-// Should we send errors and diagnostics to the message 
-// panel of the goal view ?
+// Ignored by the server
 interface Messages {
     full: bool;
 }
 
 //diff mode
 enum DiffMode {
-    On: "on", 
+    On: "on",
     Off: "off",
-    Removed: "removed" 
+    Removed: "removed"
 }
 
 interface Diff {
     mode: DiffMode
 }
 
-//Config settings pertaining to the goal view
+//Format of the goals in prover/proofView
+enum PpMode {
+    Pp: "Pp",
+    String: "String"
+}
+
+//Config settings pertaining to prover/proofView
 interface Goals {
     diff: Diff
     messages: Messages
+    ppmode: PpMode
 }
 ```
 
 ### Settings for completion (experimental)
 ```typescript
 enum RankingAlgorithm {
-    SplitTypeIntersection = 0, 
+    SplitTypeIntersection = 0,
     StructuredSplitUnification
 }
 
@@ -101,7 +644,7 @@ interface Completion {
 }
 ```
 
-### Settings for diagnostics 
+### Settings for diagnostics
 
 ```typescript
 interface Diagnostics {
@@ -120,169 +663,9 @@ interface Configuration {
     diagnostics: Diagnostics
 }
 ```
-
-## Highlights
-
-For providing highlights which reflect the current internal state of vsrocq, we provide "prover/updateHighlights" which returns an object containing 
-
-``` typescript
-interface UpdateHighlightsNotification {
-    //Document idefinfier
-    uri: Uri;
-    // The ranges of lines of code currently being processed by the server
-    processingRange: vscode.Range[];
-    // The ranges of lines of code that have been processed by the server
-    processedRange: vscode.Range[];
-}
-```
-
-The processing and processed range correspond to the ranges of lines in the document that have the corresponding type.
-By default, we display the processed lines in the VSCode gutter.
-
-## Goal view 
-
-For the goal view we provide a request verb `prover/updateProofView` and its corresponding response. 
-
-We now make use of PpStrings to display the goals with syntactic coloration.
-
-We also have a move cursor notification to inform the client to move the cursor (used in manual mode).
-
-```typescript 
-type PpTag = string;
-
-type BlockType =
-  | ["Pp_hbox"]
-  | ["Pp_vbox", integer]
-  | ["Pp_hvbox", integer]
-  | ["Pp_hovbox", integer];
-
-type PpString =
-  | ["Ppcmd_empty"]
-  | ["Ppcmd_string", string]
-  | ["Ppcmd_glue", PpString[]]
-  | ["Ppcmd_box", BlockType, PpString]
-  | ["Ppcmd_tag", PpTag, PpString]
-  | ["Ppcmd_print_break", integer, integer]
-  | ["Ppcmd_force_newline"]
-  | ["Ppcmd_comment", string[]];
-
-//A coq goal and its corresponding hypotheses
-interface Goal {
-    id: integer;
-    name?: Nullable<string>;
-    goal: PpString;
-    hypotheses: PpString[];
-}
-
-//We also display shelved and given up goals
-interface ProofViewGoals {
-    goals: Goal[];
-    shelvedGoals: Goal[];
-    givenUpGoals: Goal[];
-}
-
-//We display messages in the goal panel
-enum MessageSeverity {
-    error = "Error",
-    warning = "Warning", 
-    info = "Information"
-}
-type RocqMessage = [MessageSeverity, PpString];
-
-
-// The proof view notification is sent from the server to the client
-interface ProofViewNotification {
-    proof: Nullable<ProofViewGoals>;
-    messages: RocqMessage[];
-}
-
-// Sent from the server to the client after a stepForward or stepBack
-interface MoveCursorNotification {
-    uri: Uri; 
-    range: Range; 
-}
-
-
-```
-
-## Query panel
-
-For the query panel we provide a request verb `prover/search` and its corresponding response `prover/searchResult`.
-
-``` typescript
-
-interface SearchRocqRequest {
-    // This should be a uuid provided by the client
-    id: string;
-    // a document uri as given through the vscode api
-    textDocument: VersionedTextDocumentIdentifier;
-    // The pattern to use for the coq search command
-    pattern: string; 
-    // The position the cursor is in the document (this is to infer the current coq state)
-    position: Position;
-}
-
-interface SearchRocqHandshake {
-    //Returns the provided uuid
-    id: string;
-}
-
-interface SearchRocqResult {
-    //The uuid of the search associated to this result
-    id: string;
-    // The name of the relevant search result (theorem or lemma or etc... in coq)
-    name: PpString; 
-    // The statement of the relevant search result
-    statement: PpString;
-}
-```
-
-By default the Rocq Search command is asynchronous. Therefore, the language server first sends a handshake either with an OK code, or with an error. It then sends each result one by one through the SearchRocqResult notification. The id corresponds to a uuid given to each search request. 
-
-We also provide the requests for the `prover/check`, `prover/about`, `prover/locate` and `prover/print` queries, with plans to support more in the future.
-These queries are synchronous and do not require a separate verb for their responses.
-
-```typescript
-
-interface AboutRocqRequest {
-    textDocument: VersionedTextDocumentIdentifier;
-    pattern: string; 
-    position: Position;
-}
-
-type AboutRocqResponse = PpString;
-
-interface CheckRocqRequest {
-    textDocument: VersionedTextDocumentIdentifier;
-    pattern: string; 
-    position: Position;
-};
-
-type CheckRocqResponse = PpString; 
-
-interface LocateRocqRequest {
-    textDocument: VersionedTextDocumentIdentifier;
-    pattern: string; 
-    position: Position;
-};
-
-type LocateRocqResponse = PpString; 
-
-interface PrintRocqRequest {
-    textDocument: VersionedTextDocumentIdentifier;
-    pattern: string; 
-    position: Position;
-};
-
-type PrintRocqResponse = PpString; 
-```
-
-## Interruption
-
-The verb `prover/interrupt` forces the interruption of Rocq interpreter. It
-takes an argument `textDocument` of type `VersionedTextDocumentIdentifier`.
-
 ## External Extension API
+
+This section only applies to the VS Code extension, not to the language server.
 
 VSRocq exposes a public API that allows third-party extensions to access live proof state updates without spawning their own language server instance.
 
@@ -299,38 +682,7 @@ The `getDocumentProofs(uri: vscode.Uri)` method returns all proof blocks of a gi
 const response: DocumentProofsResponse = await api.getDocumentProofs(uri);
 ```
 
-`DocumentProofsResponse` and its relevant types are defined as such:
-
-```typescript
-type ProofStatement = {
-    range: Range;
-    statement: string;
-};
-
-type ProofStep = {
-    range: Range;
-    tactic: string;
-    // error attached to this step, if any; diagnostics are canonical
-    checkingError: Nullable<PpString>;
-};
-
-export interface ProofBlock {
-    statement: ProofStatement;
-    range: Range;
-    steps: ProofStep[];
-    // how the proof is terminated, for instance:
-    //  Qed. -> 'Opaque'
-    //  Abort. -> 'Drop'
-    //  no terminator -> null
-    qedType: Nullable<'Axiom' | 'Defined' | 'Opaque' | 'Drop'>;
-    // true when the whole block has been processed (not a "proved" flag)
-    fullyChecked: boolean;
-}
-
-export interface DocumentProofsResponse {
-    proofs: ProofBlock[];
-}
-```
+The response is the one of [`prover/documentProofs`](#proverdocumentproofs).
 
 The `resetRocq(uri)` method resets the Rocq state for the specified document. Useful for resetting the proof state and forcing a document to reload its dependencies.
 
@@ -351,4 +703,4 @@ api.onProofStateChanged((pv: ProofViewNotification) => {
 });
 ```
 
-`pv.proof` is `null` when the cursor is outside a proof. Proof state data is provided as the nested array `PpString` and can be converted to plain text using the `stringOfPpString` function in `client/pp-display/src/utilities.ts`.
+`pv.proof` is `null` when the cursor is outside a proof. Proof state data is provided as [`PpString`](#common-types).
