@@ -47,12 +47,12 @@ val take_deferred_requests : (Jsonrpc.Request.t -> bool) -> state -> Jsonrpc.Req
 val has_deferred_requests : state -> bool
 (** Whether requests are waiting for this document to be parsed. *)
 
-val await_parsed_event : state -> unit Sel.Event.t option
+val await_parsed_event : state -> state * unit Sel.Event.t option
 (** [await_parsed_event st] registers one event for the current parsing period.
-    It returns [None] when an event is already registered. *)
+    It returns the updated state and [None] when an event is already registered. *)
 
-val release_parsed_event : state -> unit
-(** Releases the event registered by [await_parsed_event], if any. *)
+val release_parsed_event : state -> state
+(** Releases the event registered by [await_parsed_event], if any, and clears its resolver. *)
 
 val init : Vernacstate.t -> opts:Coqargs.injection_command list -> DocumentUri.t -> text:string -> state * events
 (** [init st opts uri text] initializes the document manager with initial vernac state

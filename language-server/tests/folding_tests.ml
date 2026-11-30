@@ -369,17 +369,22 @@ let%test_unit "document_manager.await_parsed_event" =
   let document = DocumentManager.Internal.document st in
   let sentence = first_sentence document in
   let range = Document.range_of_id document sentence.id in
-  let parsing_st, events =
+  let parsing_st, _events =
     DocumentManager.apply_text_edits st [(range, "Definition y := 0.")]
   in
+  let parsing_st, event = DocumentManager.await_parsed_event parsing_st in
   let parsed_event =
-    match DocumentManager.await_parsed_event parsing_st with
+    match event with
     | Some event -> event
     | None -> failwith "expected parsed event"
   in
-  [%test_eq: bool]
-    (Option.is_none (DocumentManager.await_parsed_event parsing_st))
-    true;
+  let parsing_st, duplicate = DocumentManager.await_parsed_event parsing_st in
+  [%test_eq: bool] (Option.is_none duplicate) true;
+  let parsing_st, _ =
+    DocumentManager.apply_text_edits parsing_st [(range, "Definition z := 0.")] in
+  let parsing_st, events = DocumentManager.reset parsing_st in
+  let parsing_st, duplicate = DocumentManager.await_parsed_event parsing_st in
+  [%test_eq: bool] (Option.is_none duplicate) true;
   ignore (handle_events parsing_st events);
   let parsed_event = Sel.Event.map (fun () -> true) parsed_event in
   let lower_priority =
@@ -389,6 +394,18 @@ let%test_unit "document_manager.await_parsed_event" =
     Sel.pop_timeout ~stop_after_being_idle_for:0.3
       (Sel.Todo.add Sel.Todo.empty [lower_priority; parsed_event])
   in
+  [%test_eq: bool option] ready (Some true)
+
+let%test_unit "document_manager.release_parsed_event" =
+  let st, _ = em_init_test_doc ~text:"Definition x := 0." in
+  let st, _ = DocumentManager.reset st in
+  let st, first = DocumentManager.await_parsed_event st in
+  let first = Option.value_exn first in
+  let st = DocumentManager.release_parsed_event st in
+  let _st, second = DocumentManager.await_parsed_event st in
+  [%test_eq: bool] (Option.is_some second) true;
+  let ready, _ = Sel.pop_timeout ~stop_after_being_idle_for:0.3
+    (Sel.Todo.add Sel.Todo.empty [Sel.Event.map (fun () -> true) first]) in
   [%test_eq: bool option] ready (Some true)
 
 let%test_unit "document.stale_parse_event_ignored" =

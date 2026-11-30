@@ -42,7 +42,7 @@ type state = {
   feedback_pipe : feedback_pipe;
   pending_feedback : feedback_data list;
   checking_state : CheckingManager.state;
-  parsed_resolver : unit Sel.Promise.handler option ref;
+  parsed_resolver : unit Sel.Promise.handler option;
   deferred_requests : Jsonrpc.Request.t list;
   printing : Protocol.PrintingOptions.t; (* the Printing flags set by the user *)
 }
@@ -83,26 +83,23 @@ let take_deferred_requests pred st =
 (** Check whether this document has requests waiting for parsing. *)
 let has_deferred_requests st = st.deferred_requests <> []
 
+(** Fulfill the registered parse event and remove its resolver from the state. *)
 let signal_parsed st =
-  match !(st.parsed_resolver) with
-  | None -> ()
-  | Some resolver ->
-    st.parsed_resolver := None;
-    Sel.Promise.fulfill resolver ()
+  Option.iter (fun resolver -> Sel.Promise.fulfill resolver ()) st.parsed_resolver;
+  { st with parsed_resolver = None }
 
+(** Register at most one event for the current parsing period. *)
 let await_parsed_event st =
-  match st.document_state with
-  | Parsed -> Some (Sel.now ())
-  | Parsing ->
-    match !(st.parsed_resolver) with
-    | Some _ -> None
-    | None ->
-      let promise, resolver = Sel.Promise.make () in
-      st.parsed_resolver := Some resolver;
-      Some (Sel.On.promise ~priority:PriorityManager.parsing
-        ~name:"document parsed" promise (function
-        | Sel.Promise.Fulfilled () -> ()
-        | Sel.Promise.Rejected exn -> raise exn))
+  match st.document_state, st.parsed_resolver with
+  | Parsed, _ -> st, Some (Sel.now ())
+  | Parsing, Some _ -> st, None
+  | Parsing, None ->
+    let promise, resolver = Sel.Promise.make () in
+    let st = { st with parsed_resolver = Some resolver } in
+    st, Some (Sel.On.promise ~priority:PriorityManager.parsing
+      ~name:"document parsed" promise (function
+      | Sel.Promise.Fulfilled () -> ()
+      | Sel.Promise.Rejected exn -> raise exn))
 
 let release_parsed_event = signal_parsed
 
@@ -304,8 +301,7 @@ let validate_document state (Document.{unchanged_id; invalid_ids; previous_docum
   let state = Stateid.Set.fold invalidate_checked invalid_ids state in
   let checking_state = CheckingManager.reset_overview state.checking_state previous_document unchanged_id in
   let state = { state with checking_state; document_state = Parsed } in
-  signal_parsed state;
-  state
+  signal_parsed state
 
 [%%if rocq ="8.18" || rocq ="8.19" || rocq ="8.20"]
 let dirpath_of_top = Coqargs.dirpath_of_top
@@ -355,7 +351,7 @@ let init init_vs ~opts uri ~text =
   let feedback_pipe, feedback_event = init_feedback_pipe ~doc_id in
   let checking_state = CheckingManager.init init_vs ~feedback_pipe in
   let parsebegin_event = mk_parsing_begin_event () in
-  let state = { uri; opts; init_vs; document; document_state = Parsing; folding_entries_cache = ref None; feedback_pipe; pending_feedback = []; checking_state; printing = Protocol.PrintingOptions.empty; parsed_resolver = ref None; deferred_requests = [] } in
+  let state = { uri; opts; init_vs; document; document_state = Parsing; folding_entries_cache = ref None; feedback_pipe; pending_feedback = []; checking_state; printing = Protocol.PrintingOptions.empty; parsed_resolver = None; deferred_requests = [] } in
   state, [parsebegin_event;feedback_event]
 
 (* The printing flags overridden by the user hold from the start of the

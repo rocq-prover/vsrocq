@@ -116,8 +116,8 @@ let cancel_deferred_requests pred st =
     output_json @@ Jsonrpc.Response.(yojson_of_t @@ error request.Jsonrpc.Request.id response_error)
   ) cancelled;
   if cancelled <> [] && not (Dm.DocumentManager.has_deferred_requests st) then
-    Dm.DocumentManager.release_parsed_event st;
-  st
+    Dm.DocumentManager.release_parsed_event st
+  else st
 
 let cancel_deferred_request id =
   Hashtbl.filter_map_inplace (fun _ ({ st } as tab) ->
@@ -126,8 +126,10 @@ let cancel_deferred_request id =
     Some { tab with st }
   ) states
 
-let ensure_parsed_event path st =
-  match Dm.DocumentManager.await_parsed_event st with
+let ensure_parsed_event path st visible =
+  let st, event = Dm.DocumentManager.await_parsed_event st in
+  Hashtbl.replace states path { st; visible };
+  match event with
   | None -> []
   | Some event -> [Sel.Event.map (fun () -> ResumeDeferredRequests path) event]
 
@@ -669,8 +671,7 @@ let deferred_request_target : type a. a Request.Client.t -> string option =
 
 let defer_request request path st visible =
   let st = Dm.DocumentManager.defer_request request st in
-  replace_state path st visible;
-  ensure_parsed_event path st
+  ensure_parsed_event path st visible
 
 let output_success : type a. Jsonrpc.Request.t -> a Request.Client.t -> a -> unit =
   fun request typed_request response ->
@@ -719,7 +720,7 @@ let resume_deferred_requests path =
   | None -> []
   | Some { st; visible } ->
     if not (Dm.DocumentManager.has_deferred_requests st) then []
-    else if Dm.DocumentManager.is_parsing st then ensure_parsed_event path st
+    else if Dm.DocumentManager.is_parsing st then ensure_parsed_event path st visible
     else
       let requests, st = Dm.DocumentManager.take_deferred_requests (fun _ -> true) st in
       replace_state path st visible;
