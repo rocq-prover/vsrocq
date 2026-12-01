@@ -339,7 +339,8 @@ let%test_unit "folding.cache_edit_invalidates_and_recomputes" =
   let range = Document.range_of_id document sentence.id in
   let parsing_st, events = DocumentManager.apply_text_edits st [(range, "Definition y := 0.")] in
   assert_no_cached_folding_entries parsing_st;
-  ignore (DocumentManager.get_document_symbols parsing_st);
+  let parsing_symbols = DocumentManager.get_document_symbols parsing_st in
+  ignore (assert_symbol ~kind:Lsp.Types.SymbolKind.Variable "x" parsing_symbols);
   assert_no_cached_folding_entries parsing_st;
   let st = handle_events parsing_st events in
   assert_no_cached_folding_entries st;
@@ -350,6 +351,89 @@ let%test_unit "folding.cache_edit_invalidates_and_recomputes" =
   [%test_eq: bool]
     (phys_equal entries_before_edit entries_after_edit)
     false
+
+let%test_unit "document_manager.deferred_requests_survive_updates" =
+  let st, _ = em_init_test_doc ~text:"Definition x := 0." in
+  let request id = Jsonrpc.Request.create ~id:(`Int id) ~method_:"test" () in
+  let first = request 1 and second = request 2 in
+  let st = DocumentManager.defer_request first st in
+  let st = DocumentManager.defer_request second st in
+  let st, _ = DocumentManager.reset st in
+  let selected, st = DocumentManager.take_deferred_requests
+    (fun r -> Jsonrpc.Id.equal r.Jsonrpc.Request.id (`Int 1)) st in
+  [%test_eq: int] (List.length selected) 1;
+  [%test_eq: bool] (DocumentManager.has_deferred_requests st) true;
+  let remaining, st = DocumentManager.take_deferred_requests (fun _ -> true) st in
+  [%test_eq: bool]
+    (match remaining with [r] -> Jsonrpc.Id.equal r.Jsonrpc.Request.id (`Int 2) | _ -> false) true;
+  [%test_eq: bool] (DocumentManager.has_deferred_requests st) false
+
+let%test_unit "document_manager.await_parsed_event" =
+  let st, _events = em_init_test_doc ~text:"Definition x := 0." in
+  let document = DocumentManager.Internal.document st in
+  let sentence = first_sentence document in
+  let range = Document.range_of_id document sentence.id in
+  let parsing_st, _events =
+    DocumentManager.apply_text_edits st [(range, "Definition y := 0.")]
+  in
+  let parsing_st, event = DocumentManager.await_parsed_event parsing_st in
+  let parsed_event =
+    match event with
+    | Some event -> event
+    | None -> failwith "expected parsed event"
+  in
+  let parsing_st, duplicate = DocumentManager.await_parsed_event parsing_st in
+  [%test_eq: bool] (Option.is_none duplicate) true;
+  let parsing_st, _ =
+    DocumentManager.apply_text_edits parsing_st [(range, "Definition z := 0.")] in
+  let parsing_st, events = DocumentManager.reset parsing_st in
+  let parsing_st, duplicate = DocumentManager.await_parsed_event parsing_st in
+  [%test_eq: bool] (Option.is_none duplicate) true;
+  ignore (handle_events parsing_st events);
+  let parsed_event = Sel.Event.map (fun () -> true) parsed_event in
+  let lower_priority =
+    Sel.now ~priority:PriorityManager.execution false
+  in
+  let ready, _remaining =
+    Sel.pop_timeout ~stop_after_being_idle_for:0.3
+      (Sel.Todo.add Sel.Todo.empty [lower_priority; parsed_event])
+  in
+  [%test_eq: bool option] ready (Some true)
+
+let%test_unit "document_manager.release_parsed_event" =
+  let st, _ = em_init_test_doc ~text:"Definition x := 0." in
+  let st, _ = DocumentManager.reset st in
+  let st, first = DocumentManager.await_parsed_event st in
+  let first = Option.value_exn first in
+  let st = DocumentManager.release_parsed_event st in
+  let _st, second = DocumentManager.await_parsed_event st in
+  [%test_eq: bool] (Option.is_some second) true;
+  let ready, _ = Sel.pop_timeout ~stop_after_being_idle_for:0.3
+    (Sel.Todo.add Sel.Todo.empty [Sel.Event.map (fun () -> true) first]) in
+  [%test_eq: bool option] ready (Some true)
+
+let%test_unit "document.stale_parse_event_ignored" =
+  let first_st, _events = init_test_doc ~text:"Definition old := 0." in
+  let first_doc = DocumentManager.Internal.document first_st in
+  let _first_doc, events = Document.validate_document first_doc in
+  let stale_event =
+    let ready, _remaining =
+      Sel.pop_timeout ~stop_after_being_idle_for:1.0
+        (Sel.Todo.add Sel.Todo.empty events)
+    in
+    match ready with
+    | Some event -> event
+    | None -> failwith "expected parse event"
+  in
+  let second_st, _events = init_test_doc ~text:"Definition fresh := 0." in
+  let second_doc = DocumentManager.Internal.document second_st in
+  [%test_eq: bool] (Document.id first_doc <> Document.id second_doc) true;
+  let resulting_doc, next_events, parsing_end =
+    Document.handle_event second_doc stale_event
+  in
+  [%test_eq: bool] (phys_equal resulting_doc second_doc) true;
+  [%test_eq: bool] (List.is_empty next_events) true;
+  [%test_eq: bool] (Option.is_none parsing_end) true
 
 let%test_unit "folding.cache_reset_invalidates_unchanged_text" =
   let st, _events = em_init_test_doc ~text:"Definition x := 0." in

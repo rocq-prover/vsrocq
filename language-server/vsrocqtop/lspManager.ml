@@ -70,6 +70,7 @@ type lsp_event =
 type event =
  | LspManagerEvent of lsp_event
  | DocumentManagerEvent of DocumentUri.t * Dm.DocumentManager.event
+ | ResumeDeferredRequests of string
  | Notification of notification
  | LogEvent of Dm.Log.event
 
@@ -104,6 +105,33 @@ let output_json obj =
   let s = Printf.sprintf "Content-Length: %d\r\n\r\n%s" size msg in
   log.debug (fun () -> "sent: " ^ Yojson.Safe.pretty_to_string ~std:true obj);
   ignore(Unix.write_substring Unix.stdout s 0 (String.length s)) (* TODO ERROR *)
+
+let cancel_deferred_requests pred st =
+  let cancelled, st = Dm.DocumentManager.take_deferred_requests pred st in
+  List.iter (fun request ->
+    let response_error = Jsonrpc.Response.Error.make
+      ~code:Jsonrpc.Response.Error.Code.RequestCancelled
+      ~message:"Request cancelled" ()
+    in
+    output_json @@ Jsonrpc.Response.(yojson_of_t @@ error request.Jsonrpc.Request.id response_error)
+  ) cancelled;
+  if cancelled <> [] && not (Dm.DocumentManager.has_deferred_requests st) then
+    Dm.DocumentManager.release_parsed_event st
+  else st
+
+let cancel_deferred_request id =
+  Hashtbl.filter_map_inplace (fun _ ({ st } as tab) ->
+    let st = cancel_deferred_requests (fun request ->
+      Jsonrpc.Id.equal request.Jsonrpc.Request.id id) st in
+    Some { tab with st }
+  ) states
+
+let ensure_parsed_event path st visible =
+  let st, event = Dm.DocumentManager.await_parsed_event st in
+  Hashtbl.replace states path { st; visible };
+  match event with
+  | None -> []
+  | Some event -> [Sel.Event.map (fun () -> ResumeDeferredRequests path) event]
 
 let output_notification notif =
   output_json @@ Jsonrpc.Notification.yojson_of_t @@ Notification.Server.to_jsonrpc notif
@@ -313,12 +341,22 @@ let open_new_document uri text =
 
 let textDocumentDidOpen params =
   let Lsp.Types.DidOpenTextDocumentParams.{ textDocument = { uri; text } } = params in
-  match Hashtbl.find_opt states (DocumentUri.to_path uri) with
+  let path = DocumentUri.to_path uri in
+  match Hashtbl.find_opt states path with
   | None -> open_new_document uri text
   | Some { st } ->
-    replace_state (DocumentUri.to_path uri) st true;
+    let raw_document = Dm.DocumentManager.Internal.raw_document st in
+    let current_text = Dm.RawDocument.text raw_document in
+    let st, events =
+      if current_text = text then st, []
+      else
+        let start = Position.create ~line:0 ~character:0 in
+        let end_ = Dm.RawDocument.position_of_loc raw_document (String.length current_text) in
+        Dm.DocumentManager.apply_text_edits st [(Range.create ~start ~end_, text)]
+    in
+    replace_state path st true;
     update_view uri st;
-    []
+    inject_dm_events (uri, events)
 
 (* lsp 1.28 split TextDocumentContentChangeEvent into a partial change (with
    a range) and a whole document change (without), we only handle the former *)
@@ -347,8 +385,8 @@ let current_memory_usage () =
   Sys.word_size * heap_words
 
 let purge_invisible_tabs () =
-  Hashtbl.filter_map_inplace (fun u ({ visible } as v) ->
-    if visible then Some v
+  Hashtbl.filter_map_inplace (fun u ({ st; visible } as v) ->
+    if visible || Dm.DocumentManager.has_deferred_requests st then Some v
     else begin
       log.info (fun () -> Printf.sprintf "memory above limit, dropping the state of closed document %s (it rechecks on reopen)" u);
       None
@@ -370,7 +408,9 @@ let consider_purge_invisible_tabs () =
 let textDocumentDidClose params =
   let Lsp.Types.DidCloseTextDocumentParams.{ textDocument } = params in
   let path = DocumentUri.to_path textDocument.uri in
-  with_document_or ~default:() "textDocumentDidClose" textDocument.uri (fun { st } -> replace_state path st false);
+  with_document_or ~default:() "textDocumentDidClose" textDocument.uri (fun { st } ->
+    let st = cancel_deferred_requests (fun _ -> true) st in
+    replace_state path st false);
   consider_purge_invisible_tabs ();
   [] (* TODO handle properly *)
 
@@ -468,11 +508,8 @@ let documentFoldingRange params =
   let Lsp.Types.FoldingRangeParams.{ textDocument = { uri } } = params in
   let@ { st } = with_document_or ~default:document_does_not_exist "documentFoldingRange" uri in
   log.debug (fun () -> "[documentFoldingRange] getting folding ranges");
-  if Dm.DocumentManager.is_parsing st then
-    Error {code=(Some Jsonrpc.Response.Error.Code.ServerCancelled); message="Parsing not finished"}
-  else
-    let folding_ranges = Dm.DocumentManager.get_folding_ranges st in
-    Ok(Some folding_ranges)
+  let folding_ranges = Dm.DocumentManager.get_folding_ranges st in
+  Ok(Some folding_ranges)
 
 (* lsp 1.28 made the result of SelectionRange optional *)
 [%%if lsp < (1, 28, 0)]
@@ -493,14 +530,8 @@ let documentSymbol params =
   let Lsp.Types.DocumentSymbolParams.{ textDocument = {uri} } = params in
   let@ { st } = with_document_request "documentSymbol" uri in
   log.debug (fun () -> "[documentSymbol] getting symbols");
-  if Dm.DocumentManager.is_parsing st then
-    (* Making use of the error codes: the ServerCancelled error code indicates
-       that the server is busy and the client should resend the request later.
-       It doesn't seem to be working for documentSymbol at the moment. *)
-    Error {code=(Some Jsonrpc.Response.Error.Code.ServerCancelled); message="Parsing not finished"} , []
-  else
-    let symbols = Dm.DocumentManager.get_document_symbols st in
-    Ok(Some (`DocumentSymbol symbols)), []
+  let symbols = Dm.DocumentManager.get_document_symbols st in
+  Ok(Some (`DocumentSymbol symbols)), []
 
 let rocqtopResetRocq params =
   let Request.Client.ResetParams.{ textDocument = { uri } } = params in
@@ -626,6 +657,75 @@ let dispatch_request : type a. a Request.Client.t -> (a,error) result * events =
   | SetPrintingOption params -> rocqtopSetPrintingOption params
   | ResetPrintingOptions params -> rocqtopResetPrintingOptions params
 
+let deferred_request_target : type a. a Request.Client.t -> string option =
+  fun request ->
+  let open Request.Client in
+  match request with
+  | Std (Lsp.Client_request.DocumentSymbol params) ->
+    let Lsp.Types.DocumentSymbolParams.{ textDocument = { uri }; _ } = params in
+    Some (DocumentUri.to_path uri)
+  | Std (Lsp.Client_request.TextDocumentFoldingRange params) ->
+    let Lsp.Types.FoldingRangeParams.{ textDocument = { uri }; _ } = params in
+    Some (DocumentUri.to_path uri)
+  | _ -> None
+
+let defer_request request path st visible =
+  let st = Dm.DocumentManager.defer_request request st in
+  ensure_parsed_event path st visible
+
+let output_success : type a. Jsonrpc.Request.t -> a Request.Client.t -> a -> unit =
+  fun request typed_request response ->
+  let response = Request.Client.yojson_of_result typed_request response in
+  output_json @@ Jsonrpc.Response.(yojson_of_t @@ ok request.id response)
+
+let dispatch_decoded_and_respond : type a. Jsonrpc.Request.t -> a Request.Client.t -> events =
+  fun request typed_request ->
+  let response, events = dispatch_request typed_request in
+  begin match response with
+  | Error {code; message} ->
+    let code = Option.default Jsonrpc.Response.Error.Code.RequestFailed code in
+    output_json @@ Jsonrpc.Response.(yojson_of_t @@ error request.id (Error.make ~code ~message ()))
+  | Ok response -> output_success request typed_request response
+  end;
+  events
+
+let dispatch_and_respond request =
+  match Request.Client.t_of_jsonrpc request with
+  | Error e ->
+    log.error (fun () -> Printf.sprintf "cannot decode request %s (id %s), not answering it: %s"
+      request.method_ (Yojson.Safe.to_string (Jsonrpc.Id.yojson_of_t request.id)) e);
+    []
+  | Ok (Pack typed_request) -> dispatch_decoded_and_respond request typed_request
+
+let handle_lsp_request request =
+  match Request.Client.t_of_jsonrpc request with
+  | Error e ->
+    log.error (fun () -> Printf.sprintf "cannot decode request %s (id %s), not answering it: %s"
+      request.method_ (Yojson.Safe.to_string (Jsonrpc.Id.yojson_of_t request.id)) e);
+    []
+  | Ok (Pack typed_request) ->
+    begin match deferred_request_target typed_request with
+    | Some path ->
+      begin match Hashtbl.find_opt states path with
+      | Some { st; visible } when Dm.DocumentManager.is_parsing st ->
+        log.debug (fun () -> "deferring request while parsing: " ^ request.method_);
+        defer_request request path st visible
+      | _ -> dispatch_decoded_and_respond request typed_request
+      end
+    | None -> dispatch_decoded_and_respond request typed_request
+    end
+
+let resume_deferred_requests path =
+  match Hashtbl.find_opt states path with
+  | None -> []
+  | Some { st; visible } ->
+    if not (Dm.DocumentManager.has_deferred_requests st) then []
+    else if Dm.DocumentManager.is_parsing st then ensure_parsed_event path st visible
+    else
+      let requests, st = Dm.DocumentManager.take_deferred_requests (fun _ -> true) st in
+      replace_state path st visible;
+      List.concat_map dispatch_and_respond requests
+    
 (* lsp 1.28 gave the Initialized notification its (empty) parameters *)
 [%%if lsp < (1, 28, 0)]
 let is_initialized = function Lsp.Client_notification.Initialized -> true | _ -> false
@@ -647,6 +747,9 @@ let dispatch_std_notification =
     textDocumentDidClose params
   | ChangeConfiguration params -> log_notification "workspace/didChangeConfiguration";
     workspaceDidChangeConfiguration params
+  | CancelRequest id ->
+    cancel_deferred_request id;
+    []
   | n when is_initialized n -> []
   | Exit ->
     do_exit ()
@@ -671,23 +774,7 @@ let handle_lsp_event = function
       begin match rpc with
       | Request req ->
           log.debug (fun () -> "ui request: " ^ req.method_);
-          begin match Request.Client.t_of_jsonrpc req with
-          | Error(e) ->
-            log.error (fun () -> Printf.sprintf "cannot decode request %s (id %s), not answering it: %s"
-              req.method_ (Yojson.Safe.to_string (Jsonrpc.Id.yojson_of_t req.id)) e);
-            []
-          | Ok(Pack r) ->
-            let resp, events = dispatch_request r in
-            begin match resp with
-            | Error {code; message} ->
-              let code = Option.default Jsonrpc.Response.Error.Code.RequestFailed code in
-              output_json @@ Jsonrpc.Response.(yojson_of_t @@ error req.id (Error.make ~code ~message ()))
-            | Ok resp ->
-              let resp = Request.Client.yojson_of_result r resp in
-              output_json @@ Jsonrpc.Response.(yojson_of_t @@ ok req.id resp)
-            end;
-            events
-          end
+          handle_lsp_request req
       | Notification notif ->
         begin match Notification.Client.of_jsonrpc notif with
         | Ok notif -> dispatch_notification notif
@@ -724,6 +811,8 @@ let handle_event = function
     end;
     Option.iter output_notification handled_event.notification;
     inject_dm_events (uri, events)
+  | ResumeDeferredRequests path ->
+    resume_deferred_requests path
   | Notification notification ->
     begin match notification with
     | QueryResultNotification params ->
@@ -736,6 +825,8 @@ let pr_event fmt = function
   | LspManagerEvent e -> pr_lsp_event fmt e
   | DocumentManagerEvent (_, e) ->
     Format.fprintf fmt "%a" Dm.DocumentManager.pp_event e
+  | ResumeDeferredRequests path ->
+    Format.fprintf fmt "ResumeDeferredRequests %s" path
   | Notification _ -> Format.fprintf fmt "notif"
   | LogEvent _ -> Format.fprintf fmt "debug"
 
