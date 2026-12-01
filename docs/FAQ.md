@@ -88,8 +88,14 @@ Welcome to the VsRocq FAQ! This document aims to answer common questions and hel
       as the workspace.
     - **VsRocq does not compile your project.** Compile your `.v` files separately
       (e.g., with `make` or `dune build`) so that VsRocq can find the `.vo` files.
-    - If VsRocq doesn't pick up rebuilt `.vo` files, run "Developer: Reload Window".
-      To reload a `Require Import`, re-evaluate it (e.g., "Reset", then "Interpret to point").
+    - When built with Rocq 9.3, VsRocq detects changes to `.vo` dependencies of open
+      documents and rechecks affected documents in Continuous mode. In Manual mode
+      it reparses and resets checking to the top; step or interpret again to continue.
+      This also covers a missing `Require` when its load path identifies the missing
+      `.vo` unambiguously. This does not reload plugins or startup libraries.
+    - On other versions or if a dependency isn't detected, try "Reset" (followed
+      by "Interpret to point" in Manual mode). To restart the server, run
+      "Developer: Reload Window".
     - You can also pass `-R` or `-Q` arguments directly in the `vsrocq.args` setting.
     - To see which project file VsRocq loaded, add `"-vsrocq-d", "args"` to
       `vsrocq.args`, reload the window, and look for `Arguments from project file`

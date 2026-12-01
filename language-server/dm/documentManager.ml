@@ -366,12 +366,20 @@ let with_printing_overrides ~doc_id ~printing init_vs =
       Protocol.PrintingOptions.apply printing;
       Vernacstate.freeze_full_state ()) |> Result.fold ~ok:(fun x -> x) ~error:(fun x -> CErrors.user_err x)
 
-let reset { uri; opts; init_vs; document; checking_state; feedback_pipe; printing; parsed_resolver; deferred_requests } =
-  Utilities.feedback_pipe_cleanup feedback_pipe;
-  let text = RawDocument.text @@ Document.raw_document document in
+let id st = Document.id st.document
+let dependency_files st = Document.dependency_files st.document
+
+let reset ?text { uri; opts; init_vs; document = old_document; checking_state;
+                  feedback_pipe; printing; parsed_resolver; deferred_requests } =
+  let text = match text with
+    | Some text -> text
+    | None -> RawDocument.text (Document.raw_document old_document)
+  in
   let doc_id = Utilities.fresh_doc_id () in
   let start_vs = with_printing_overrides ~doc_id ~printing init_vs in
   let document = Document.create_document ~doc_id start_vs.synterp text in
+  CheckingManager.cancel_execution checking_state;
+  Utilities.feedback_pipe_cleanup feedback_pipe;
   let feedback_pipe, feedback_event = init_feedback_pipe ~doc_id in
   let checking_state = CheckingManager.reset checking_state start_vs ~feedback_pipe in
   let state = { uri; opts; init_vs; document; checking_state; document_state = Parsing; folding_entries_cache = ref None; feedback_pipe; pending_feedback = []; printing; parsed_resolver; deferred_requests } in

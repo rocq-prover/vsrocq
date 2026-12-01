@@ -35,6 +35,7 @@ val pp_event : Format.formatter -> event -> unit
 type events = event Sel.Event.t list
 
 val raw_document : document -> RawDocument.t
+val dependency_files : document -> DependencyFiles.t
 
 val synterp : st:Vernacstate.Synterp.t -> Vernacexpr.vernac_control -> Synterp.vernac_control_entry
 (** [synterp ~st ast] runs the synterp phase of [ast] in state [st] and returns
@@ -103,6 +104,7 @@ type sentence = {
   scheduler_state_before : Scheduler.state;
   scheduler_state_after : Scheduler.state;
   ast : sentence_state;
+  dependencies : DependencyFiles.t;
   id : sentence_id;
   messages : feedback_message list;
   checked : sentence_checking_result option;

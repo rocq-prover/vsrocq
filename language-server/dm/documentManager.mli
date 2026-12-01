@@ -96,8 +96,11 @@ val interpret_in_background : state -> (state * events)
 (** [interpret_in_background doc] same as [interpret_to_end] but computation 
     is done in background (with lower priority) *)
 
-val reset : state -> state * events 
-(** resets Rocq *)
+val id : state -> document_id
+val dependency_files : state -> DependencyFiles.t
+
+val reset : ?text:string -> state -> state * events
+(** Reset Rocq, preserving the current buffer unless [text] is supplied. *)
 
 val interrupt_execution : state -> unit
 (** [interrupt_execution st] cancels any ongoing execution on [st] *)

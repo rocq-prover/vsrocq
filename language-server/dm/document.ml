@@ -54,6 +54,7 @@ type pre_sentence = {
   stop : int;
   synterp_state : Vernacstate.Synterp.t; (* synterp state after this sentence's synterp phase *)
   ast : sentence_state;
+  dependencies : DependencyFiles.t;
 }
 
 (* Example:                        *)
@@ -69,6 +70,7 @@ type sentence = {
   scheduler_state_before : Scheduler.state;
   scheduler_state_after : Scheduler.state;
   ast : sentence_state;
+  dependencies : DependencyFiles.t;
   id : sentence_id;
   messages : feedback_message list;
   checked : sentence_checking_result option;
@@ -79,6 +81,7 @@ type document = {
   sentences_by_end : sentence_id LM.t;
   parsing_errors_by_end : parsing_error LM.t;
   comments_by_end : comment LM.t;
+  dependencies : DependencyFiles.t;
   schedule : Scheduler.schedule;
   parsed_loc : int;
   raw_doc : RawDocument.t;
@@ -168,7 +171,9 @@ let raw_document doc = doc.raw_doc
 let parse_errors parsed =
   List.map snd (LM.bindings parsed.parsing_errors_by_end)
 
-let add_sentence parsed id parsing_start start stop (ast: sentence_state) synterp_state scheduler_state_before =
+let dependency_files doc = doc.dependencies
+
+let add_sentence parsed id parsing_start start stop (ast: sentence_state) synterp_state dependencies scheduler_state_before =
   let scheduler_state_after, schedule =
     match ast with
     | Error {msg} ->
@@ -179,7 +184,7 @@ let add_sentence parsed id parsing_start start stop (ast: sentence_state) synter
   in
   (* FIXME may invalidate scheduler_state_XXX for following sentences -> propagate? *)
   (* What about messages generated during parsing? *)
-  let sentence = { parsing_start; start; stop; ast; id; synterp_state; scheduler_state_before; scheduler_state_after; messages = []; checked = None } in
+  let sentence = { parsing_start; start; stop; ast; id; synterp_state; dependencies; scheduler_state_before; scheduler_state_after; messages = []; checked = None } in
   let document = {
     parsed with sentences_by_end = LM.add stop id parsed.sentences_by_end;
     sentences_by_id = SM.add id sentence parsed.sentences_by_id;
@@ -415,7 +420,7 @@ let string_of_parsed_ast = function
 | Error e -> "[errored sentence]: " ^ (e.str)
 | Parsed ast -> string_of_parsed_ast ast
 
-let patch_sentence parsed scheduler_state_before id ({ parsing_start; ast; start; stop; synterp_state } : pre_sentence) =
+let patch_sentence parsed scheduler_state_before id ({ parsing_start; ast; start; stop; synterp_state; dependencies } : pre_sentence) =
   let old_sentence = SM.find id parsed.sentences_by_id in
   log.debug (fun () -> Format.sprintf "Patching sentence %s , %s" (Stateid.to_string id) (string_of_parsed_ast old_sentence.ast));
   let scheduler_state_after, schedule =
@@ -426,7 +431,7 @@ let patch_sentence parsed scheduler_state_before id ({ parsing_start; ast; start
       let ast = (ast.ast, ast.raw_ast, ast.classification, synterp_state) in
       Scheduler.schedule_sentence (id,ast) scheduler_state_before parsed.schedule
   in
-  let new_sentence = { old_sentence with ast; parsing_start; start; stop; scheduler_state_before; scheduler_state_after } in
+  let new_sentence = { old_sentence with ast; parsing_start; start; stop; dependencies; scheduler_state_before; scheduler_state_after } in
   let sentences_by_id = SM.add id new_sentence parsed.sentences_by_id in
   let sentences_by_end = match LM.find_opt old_sentence.stop parsed.sentences_by_end with
   | Some id when Stateid.equal id new_sentence.id ->
@@ -459,6 +464,7 @@ let same_errors (e1 : parsing_error) (e2 : parsing_error) =
   (String.compare e1.str e2.str = 0) && (e1.start = e2.start) && (e1.stop = e2.stop)
 
 let same_tokens (s1 : sentence) (s2 : pre_sentence) =
+  DependencyFiles.equal s1.dependencies s2.dependencies &&
   match s1.ast, s2.ast with
   | Error e1, Error e2 -> same_errors e1 e2
   | Parsed ast1, Parsed ast2 ->
@@ -604,7 +610,7 @@ let get_raw_text_tokens raw_doc begin_char end_char ast_loc =
   let lex = CLexer.Lexer.tok_func sstr in
   stream_tok [] lex ast_loc
 
-let handle_parse_error id ~start ~parsing_start (e, info) ({stream; errors; parsed;} as parse_state) synterp_state =
+let handle_parse_error ?(dependencies = DependencyFiles.empty) id ~start ~parsing_start (e, info) ({stream; errors; parsed;} as parse_state) synterp_state =
   log.debug (fun () -> "handling parse error at " ^ string_of_int start);
   let stop = Stream.count stream in
   let loc = get_loc_from_info_or_exn e info in
@@ -612,7 +618,7 @@ let handle_parse_error id ~start ~parsing_start (e, info) ({stream; errors; pars
   let qf = Some (Result.value ~default:[] @@ Quickfix.from_exception e) in
   let str = String.sub (RawDocument.text parse_state.raw) parsing_start (stop - parsing_start) in
   let parsing_error = { msg; start; stop; qf; str} in
-  let sentence = { id; parsing_start; ast = Error parsing_error; start; stop; synterp_state } in
+  let sentence : pre_sentence = { id; parsing_start; ast = Error parsing_error; start; stop; synterp_state; dependencies } in
   let parsed = sentence :: parsed in
   let errors = parsing_error :: errors in
   let parse_state = {parse_state with errors; parsed} in
@@ -626,13 +632,15 @@ let handle_parsed_sentence ~parsing_start ast comments
   let ast_loc = Option.get ast.CAst.loc in
   let start = ast_loc.bp in
   let tokens = get_raw_text_tokens raw start ast_loc.ep ast_loc in
+  let dependencies = ref DependencyFiles.empty in
+  let doc_id = parse_state.previous_document.doc_id in
   try
-    Feedback.set_id_for_feedback parse_state.previous_document.doc_id id;
-    let entry = get_entry ast in
+    Feedback.set_id_for_feedback doc_id id;
+    let entry = DependencyFiles.capture ~doc_id dependencies ast (fun () -> get_entry ast) in
     let classification = Vernac_classifier.classify_vernac ast in
     let synterp_state = Vernacstate.Synterp.freeze () in
     let parsed_ast = Parsed { ast = entry; raw_ast = ast; classification; tokens } in
-    let sentence = { id; parsing_start; ast = parsed_ast; start; stop; synterp_state } in
+    let sentence : pre_sentence = { id; parsing_start; ast = parsed_ast; start; stop; synterp_state; dependencies = !dependencies } in
     let parsed = sentence :: parsed in
     let comments = List.map (fun ((start, stop), content) -> { start; stop; content }) comments in
     let parsed_comments = List.append comments parsed_comments in
@@ -641,7 +649,8 @@ let handle_parsed_sentence ~parsing_start ast comments
     true, parse_state
   with exn ->
     let iexn = Exninfo.capture exn in
-    handle_parse_error id ~start ~parsing_start iexn parse_state synterp_state
+    let dependencies = DependencyFiles.add_missing_import exn !dependencies in
+    handle_parse_error ~dependencies id ~start ~parsing_start iexn parse_state synterp_state
 
 let parse_more ({loc; synterp_state; stream} as parse_state) : bool * parse_state =
   let next_start = Stream.count stream in
@@ -686,8 +695,8 @@ let invalidate top_edit top_id parsed_doc new_sentences =
       add_new_or_patch parsed_doc scheduler_state diffs
     | Added new_sentences :: diffs ->
     (* FIXME could have side effect on the following, unchanged sentences *)
-      let add_sentence (parsed_doc,scheduler_state) ({ id; parsing_start; start; stop; ast; synterp_state } : pre_sentence) =
-        add_sentence parsed_doc id parsing_start start stop ast synterp_state scheduler_state
+      let add_sentence (parsed_doc,scheduler_state) ({ id; parsing_start; start; stop; ast; synterp_state; dependencies } : pre_sentence) =
+        add_sentence parsed_doc id parsing_start start stop ast synterp_state dependencies scheduler_state
       in
       let parsed_doc, scheduler_state = List.fold_left add_sentence (parsed_doc,scheduler_state) new_sentences in
       add_new_or_patch parsed_doc scheduler_state diffs
@@ -780,7 +789,10 @@ let handle_invalidate { parsed; parsed_comments; parse_start; top_id; previous_d
   let parsing_errors_by_end = collect_parsing_errors document_with_new_sentences in
   let comments_by_end = collect_comments document ~parse_start parsed_comments in
   let parsed_loc = pos_at_end document_with_new_sentences in
-  let parsed_document = { document_with_new_sentences with parsed_loc; parsing_errors_by_end; comments_by_end } in
+  let dependencies = LM.fold (fun _ id deps ->
+      DependencyFiles.union deps (sentence_of_id document_with_new_sentences id).dependencies)
+      document_with_new_sentences.sentences_by_end DependencyFiles.empty in
+  let parsed_document = { document_with_new_sentences with parsed_loc; parsing_errors_by_end; comments_by_end; dependencies } in
   Some { parsed_document; unchanged_id; invalid_ids; previous_document }
 
 let log_parsing_ended { parsed; errors; parsed_comments; started } =
@@ -815,6 +827,7 @@ let create_document ~doc_id init_synterp_state text =
       sentences_by_end = LM.empty;
       parsing_errors_by_end = LM.empty;
       comments_by_end = LM.empty;
+      dependencies = DependencyFiles.empty;
       schedule = initial_schedule;
       init_synterp_state;
       parse_revision = 0;

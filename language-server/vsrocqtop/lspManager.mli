@@ -17,5 +17,7 @@ type events = event Sel.Event.t list
 
 val handle_event : event -> events
 val pr_event : Format.formatter -> event -> unit
+val has_watched_dependencies : unit -> bool
+val poll_dependencies : unit -> events
 
 val init : unit -> event Sel.Event.t list

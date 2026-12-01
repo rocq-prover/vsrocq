@@ -38,6 +38,8 @@ let get_init_state () =
 type tab = { st : Dm.DocumentManager.state; visible : bool }
 
 let states : (string, tab) Hashtbl.t = Hashtbl.create 39
+let watched_documents : (string, Dm.DependencyFiles.t) Hashtbl.t = Hashtbl.create 17
+let proof_view_document = ref None
 
 let max_memory_usage  = ref 4000000000
 
@@ -69,7 +71,7 @@ type lsp_event =
 
 type event =
  | LspManagerEvent of lsp_event
- | DocumentManagerEvent of DocumentUri.t * Dm.DocumentManager.event
+ | DocumentManagerEvent of DocumentUri.t * document_id * Dm.DocumentManager.event
  | ResumeDeferredRequests of string
  | Notification of notification
  | LogEvent of Dm.Log.event
@@ -136,8 +138,8 @@ let ensure_parsed_event path st visible =
 let output_notification notif =
   output_json @@ Jsonrpc.Notification.yojson_of_t @@ Notification.Server.to_jsonrpc notif
 
-let inject_dm_event uri x : event Sel.Event.t =
-  Sel.Event.map (fun e -> DocumentManagerEvent(uri,e)) x
+let inject_dm_event uri doc_id x : event Sel.Event.t =
+  Sel.Event.map (fun e -> DocumentManagerEvent (uri, doc_id, e)) x
 
 let inject_notification x : event Sel.Event.t =
   Sel.Event.map (fun x -> Notification(x)) x
@@ -145,8 +147,8 @@ let inject_notification x : event Sel.Event.t =
 let inject_debug_event x : event Sel.Event.t =
   Sel.Event.map (fun x -> LogEvent x) x
 
-let inject_dm_events (uri,l) =
-  List.map (inject_dm_event uri) l
+let inject_dm_events (uri, st, events) =
+  List.map (inject_dm_event uri (Dm.DocumentManager.id st)) events
 
 let inject_notifications l =
   List.map inject_notification l
@@ -275,7 +277,90 @@ let update_view ?(update=Dm.Types.full_view_update) uri st =
     if update.diagnostics then publish_diagnostics uri st;
   )
 
-let replace_state path st visible = Hashtbl.replace states path { st; visible}
+let replace_state path st visible =
+  let dependencies = Dm.DocumentManager.dependency_files st in
+  if visible && not (Dm.DependencyFiles.is_empty dependencies) then
+    Hashtbl.replace watched_documents path dependencies
+  else
+    Hashtbl.remove watched_documents path;
+  Hashtbl.replace states path { st; visible }
+
+let reset_document ?text uri st visible =
+  let path = DocumentUri.to_path uri in
+  let st, events = Dm.DocumentManager.reset ?text st in
+  replace_state path st visible;
+  if !proof_view_document = Some path then begin
+    proof_view_document := None;
+    let params = Notification.Server.ProofViewParams.{
+      proof = None; pp_proof = None; messages = []; pp_messages = []; range = Range.top ()
+    } in
+    output_notification (Notification.Server.ProofView params)
+  end;
+  update_view uri st;
+  inject_dm_events (uri, st, events)
+
+module DependencyPaths = Map.Make (String)
+module DocumentPaths = Set.Make (String)
+
+let pending_changes : (string, Dm.DependencyFiles.fingerprint) Hashtbl.t = Hashtbl.create 17
+let next_dependency = ref 0
+
+let has_watched_dependencies () =
+  if Hashtbl.length watched_documents <> 0 then true
+  else begin
+    Hashtbl.clear pending_changes;
+    next_dependency := 0;
+    false
+  end
+
+let poll_dependencies () =
+  let paths = Hashtbl.fold (fun document dependencies paths ->
+      List.fold_left (fun paths (file, original) ->
+          DependencyPaths.update file (fun documents ->
+              Some ((document, original) :: Option.default [] documents)) paths)
+        paths (Dm.DependencyFiles.bindings dependencies))
+      watched_documents DependencyPaths.empty in
+  Hashtbl.filter_map_inplace (fun path stamp ->
+      if DependencyPaths.mem path paths then Some stamp else None) pending_changes;
+  let files = Array.of_list (DependencyPaths.bindings paths) in
+  let count = Array.length files in
+  let affected = ref DocumentPaths.empty in
+  (* Bound the number of stat calls per pass and rotate so even a large
+     project eventually covers every dependency. Require a stable change
+     across two visits, in case the builder is still writing the file. *)
+  let batch = min count 128 in
+  for step = 0 to batch - 1 do
+    let file, documents = files.((!next_dependency + step) mod count) in
+    match Dm.DependencyFiles.fingerprint file with
+    | None -> Hashtbl.remove pending_changes file
+    | Some current ->
+      let changed = List.filter (fun (_, original) -> original <> current) documents in
+      if changed = [] then Hashtbl.remove pending_changes file
+      else if Hashtbl.find_opt pending_changes file = Some current then begin
+        Hashtbl.remove pending_changes file;
+        List.iter (fun (document, _) -> affected := DocumentPaths.add document !affected) changed
+      end else Hashtbl.replace pending_changes file current
+  done;
+  if count > 0 then next_dependency := (!next_dependency + batch) mod count;
+  DocumentPaths.fold (fun path events ->
+      match Hashtbl.find_opt states path with
+      | Some { st; visible = true } ->
+        log.debug (fun () -> "rechecking after a dependency change: " ^ path);
+        (try List.rev_append (reset_document (DocumentUri.of_path path) st true) events
+         with exn ->
+           let error = Exninfo.capture exn in
+           log.error (fun () -> path ^ ": could not refresh dependencies: " ^
+                                Pp.string_of_ppcmds (CErrors.iprint_no_report error));
+           events)
+      | _ -> events) !affected []
+  |> List.rev
+
+let dependencies_changed st =
+  Dm.DocumentManager.dependency_files st |> Dm.DependencyFiles.bindings
+  |> List.exists (fun (file, old) ->
+      match Dm.DependencyFiles.fingerprint file with
+      | Some current -> current <> old
+      | None -> false)
 
 (* Every handler that acts on a document starts by looking it up in [states].
    When the document is unknown the event is logged and dropped; what "dropped"
@@ -302,7 +387,7 @@ let run_documents () =
       let uri = DocumentUri.of_path path in
       replace_state path st visible;
       update_view uri st;
-      let events' = inject_dm_events (uri, events') in
+      let events' = inject_dm_events (uri, st, events') in
       events@events'
   in
   Hashtbl.fold interpret_doc_in_bg states []
@@ -335,15 +420,17 @@ let open_new_document uri text =
   let st, events = try Dm.DocumentManager.init vst ~opts:(Coqargs.injection_commands local_args) uri ~text with
     e -> raise e
   in
-  Hashtbl.add states (DocumentUri.to_path uri) { st ; visible = true; };
+  replace_state (DocumentUri.to_path uri) st true;
   update_view uri st;
-  inject_dm_events (uri, events)
+  inject_dm_events (uri, st, events)
 
 let textDocumentDidOpen params =
   let Lsp.Types.DidOpenTextDocumentParams.{ textDocument = { uri; text } } = params in
   let path = DocumentUri.to_path uri in
   match Hashtbl.find_opt states path with
   | None -> open_new_document uri text
+  | Some { st; visible = false } when dependencies_changed st ->
+    reset_document ~text uri st true
   | Some { st } ->
     let raw_document = Dm.DocumentManager.Internal.raw_document st in
     let current_text = Dm.RawDocument.text raw_document in
@@ -356,7 +443,7 @@ let textDocumentDidOpen params =
     in
     replace_state path st true;
     update_view uri st;
-    inject_dm_events (uri, events)
+    inject_dm_events (uri, st, events)
 
 (* lsp 1.28 split TextDocumentContentChangeEvent into a partial change (with
    a range) and a whole document change (without), we only handle the former *)
@@ -378,7 +465,7 @@ let textDocumentDidChange params =
   let st, events = Dm.DocumentManager.apply_text_edits st text_edits in
   replace_state (DocumentUri.to_path uri) st visible;
   update_view uri st;
-  inject_dm_events (uri, events)
+  inject_dm_events (uri, st, events)
 
 let current_memory_usage () =
   let { Gc.heap_words; _ } = Gc.stat () in
@@ -440,22 +527,22 @@ let textDocumentDefinition params =
 let rocqtopInterpretToPoint params =
   let Notification.Client.InterpretToPointParams.{ textDocument; position } = params in
   let uri = textDocument.uri in
-  let@ _ = with_document "interpretToPoint" uri in
+  let@ { st } = with_document "interpretToPoint" uri in
   let events = Dm.DocumentManager.interpret_to_position position in
-  let sel_events = inject_dm_events (uri, events) in
+  let sel_events = inject_dm_events (uri, st, events) in
   sel_events
 
 let rocqtopStepBackward params =
   let Notification.Client.StepBackwardParams.{ textDocument = { uri } } = params in
-  let@ _ = with_document "stepBackward" uri in
+  let@ { st } = with_document "stepBackward" uri in
   let events = Dm.DocumentManager.interpret_to_previous () in
-  inject_dm_events (uri,events)
+  inject_dm_events (uri, st, events)
 
 let rocqtopStepForward params =
   let Notification.Client.StepForwardParams.{ textDocument = { uri } } = params in
-  let@ _ = with_document "stepForward" uri in
+  let@ { st } = with_document "stepForward" uri in
   let events = Dm.DocumentManager.interpret_to_next () in
-  inject_dm_events (uri,events)
+  inject_dm_events (uri, st, events)
 
   let make_CompletionItem line_range i item : CompletionItem.t =
     match item with
@@ -536,16 +623,13 @@ let documentSymbol params =
 let rocqtopResetRocq params =
   let Request.Client.ResetParams.{ textDocument = { uri } } = params in
   let@ { st; visible } = with_document_request "resetRocq" uri in
-  let st, events = Dm.DocumentManager.reset st in
-  replace_state (DocumentUri.to_path uri) st visible;
-  update_view uri st;
-  Ok(()), (uri,events) |> inject_dm_events
+  Ok (), reset_document uri st visible
 
 let rocqtopInterpretToEnd params =
   let Notification.Client.InterpretToEndParams.{ textDocument = { uri } } = params in
-  let@ _ = with_document "interpretToEnd" uri in
+  let@ { st } = with_document "interpretToEnd" uri in
   let events = Dm.DocumentManager.interpret_to_end () in
-  inject_dm_events (uri,events)
+  inject_dm_events (uri, st, events)
 
 let rocqtopLocate params =
   let Request.Client.LocateParams.{ textDocument = { uri }; position; pattern } = params in
@@ -608,14 +692,14 @@ let rocqtopSetPrintingOption params =
   | Error message -> Error { message; code = None }, []
   | Ok st ->
     replace_state (DocumentUri.to_path uri) st visible;
-    Ok (), inject_dm_events (uri, Dm.DocumentManager.refresh_proof_view st)
+    Ok (), inject_dm_events (uri, st, Dm.DocumentManager.refresh_proof_view st)
 
 let rocqtopResetPrintingOptions params =
   let Request.Client.ResetPrintingOptionsParams.{ textDocument = { uri } } = params in
   let@ { st; visible } = with_document_request "resetPrintingOptions" uri in
   let st = Dm.DocumentManager.reset_printing_options st in
   replace_state (DocumentUri.to_path uri) st visible;
-  Ok (), inject_dm_events (uri, Dm.DocumentManager.refresh_proof_view st)
+  Ok (), inject_dm_events (uri, st, Dm.DocumentManager.refresh_proof_view st)
 
 let workspaceDidChangeConfiguration params =
   let Lsp.Types.DidChangeConfigurationParams.{ settings } = params in
@@ -799,18 +883,25 @@ let pr_lsp_event fmt = function
 
 let handle_event = function
   | LspManagerEvent e -> handle_lsp_event e
-  | DocumentManagerEvent (uri, e) ->
+  | DocumentManagerEvent (uri, doc_id, e) ->
     let@ { st; visible } = with_document "handle_event" uri in
-    let handled_event = Dm.DocumentManager.handle_event e st in
-    let events = handled_event.events in
-    begin match handled_event.state with
+    if Dm.DocumentManager.id st <> doc_id then []
+    else begin
+      let handled_event = Dm.DocumentManager.handle_event e st in
+      begin match handled_event.state with
       | None -> ()
       | Some (st, update) ->
         replace_state (DocumentUri.to_path uri) st visible;
         update_view ~update uri st
-    end;
-    Option.iter output_notification handled_event.notification;
-    inject_dm_events (uri, events)
+      end;
+      Option.iter (fun notification ->
+          (match notification with
+           | Notification.Server.ProofView _ -> proof_view_document := Some (DocumentUri.to_path uri)
+           | _ -> ());
+          output_notification notification)
+        handled_event.notification;
+      inject_dm_events (uri, st, handled_event.events)
+    end
   | ResumeDeferredRequests path ->
     resume_deferred_requests path
   | Notification notification ->
@@ -823,7 +914,7 @@ let handle_event = function
 
 let pr_event fmt = function
   | LspManagerEvent e -> pr_lsp_event fmt e
-  | DocumentManagerEvent (_, e) ->
+  | DocumentManagerEvent (_, _, e) ->
     Format.fprintf fmt "%a" Dm.DocumentManager.pp_event e
   | ResumeDeferredRequests path ->
     Format.fprintf fmt "ResumeDeferredRequests %s" path
