@@ -61,8 +61,7 @@ let word_at_loc source =
 let big_parse =
   let text = big_rocq_source in
   fun () ->
-    let Document.{parsed_document} = init_and_parse_test_doc ~steps:(String.length text) ~text () in
-    let _ = validate_document parsed_document in
+    let _ = init_and_parse_test_doc ~steps:(String.length text) ~text () in
     ()
 
 let big_edit =

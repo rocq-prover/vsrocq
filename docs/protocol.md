@@ -206,10 +206,15 @@ type LocateRocqResponse = PpString;
 
 ### `prover/print`
 Synchronous request.
+Runs the command `Print <pattern>.` in the state of the sentence before `position` and returns what it prints.
+`pattern` is anything that can follow `Print`: a name (`foo`, `foo@{u}`, `foo, bar`) or another form of `Print` (`Options`, `Assumptions foo`, `Table Printing Coercions`, `Ltac my_tac`, ...).
+
 ```typescript
 // @since 2.3.0
 interface PrintRocqRequest {
     textDocument: VersionedTextDocumentIdentifier;
+    // The argument of Print, for instance "foo" or "Assumptions foo".
+    // Before 2.5.2, only a name.
     pattern: string;
     position: Position;
 };

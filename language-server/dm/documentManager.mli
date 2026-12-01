@@ -62,7 +62,8 @@ val apply_text_edits : state -> text_edit list -> state * events
 (** [apply_text_edits doc edits] updates the text of [doc] with [edits]. 
     A ParseEvent is triggered, once processed: the new
     document is parsed, outdated executions states are invalidated, and the observe
-    id is updated. *)
+    id is updated. An empty [edits] list leaves [doc] unchanged and triggers no
+    event. *)
 
 val reset_to_top : state -> state
 (** [reset_to_top state] updates the state to make the observe_id Top *)
@@ -173,6 +174,8 @@ val check : state -> Position.t -> pattern:string -> (pp,error) Result.t
 val locate : state -> Position.t -> pattern:string -> (pp, error) Result.t
 
 val print : state -> Position.t -> pattern:string -> (pp, error) Result.t
+(** runs the command [Print pattern] at the given position, eg. for [foo],
+    [Options] or [Assumptions foo] *)
 
 
 module Internal : sig

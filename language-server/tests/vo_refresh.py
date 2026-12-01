@@ -191,6 +191,25 @@ def test_rebuild(server, root):
         session.wait_checked(consumer, 1)
 
 
+def test_edit_before_import(server, root):
+    consumer = prepare(root)
+    build(root, 0)
+    with Session(server, root) as session:
+        session.open(consumer, "Definition x := 0.\n" + CONSUMER)
+        session.wait_checked(consumer, 2)
+        # An edit to a grammar-neutral prefix can leave the Require sentence
+        # untouched by the incremental parser. Its dependencies must survive.
+        session.send("textDocument/didChange", dict(
+            textDocument=dict(uri=consumer, version=2),
+            contentChanges=[dict(range=dict(start=dict(line=0, character=11),
+                                            end=dict(line=0, character=12)),
+                                 text="renamed")]))
+        symbols = session.request("textDocument/documentSymbol", dict(textDocument=dict(uri=consumer)))
+        assert any(symbol["name"] == "renamed" for symbol in symbols), symbols
+        build(root, 1)
+        session.wait_error(consumer, 2, "eq_refl")
+
+
 def test_transitive(server, root):
     consumer = prepare(root)
     (root / "B.v").write_text("From Refresh Require Import A.\nDefinition epoch := marker.\n")
@@ -231,7 +250,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("server", type=lambda path: os.path.abspath(path))
     args = parser.parse_args()
-    for test in (test_missing, test_rebuild, test_transitive, test_manual):
+    for test in (test_missing, test_rebuild, test_edit_before_import, test_transitive, test_manual):
         with tempfile.TemporaryDirectory(prefix="vsrocq-refresh-") as directory:
             test(args.server, Path(directory).resolve())
             print(f"{test.__name__}: passed", flush=True)
