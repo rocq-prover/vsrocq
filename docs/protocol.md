@@ -96,7 +96,7 @@ interface RocqInfo {
     ocamlVersion: string;
 }
 
-// @since 2.5.2
+// @since 2.6.0
 interface ExperimentalCapabilities {
     rocq: RocqInfo;
 }
@@ -214,7 +214,7 @@ Runs the command `Print <pattern>.` in the state of the sentence before `positio
 interface PrintRocqRequest {
     textDocument: VersionedTextDocumentIdentifier;
     // The argument of Print, for instance "foo" or "Assumptions foo".
-    // Before 2.5.2, only a name.
+    // Before 2.6.0, only a name.
     pattern: string;
     position: Position;
 };
@@ -255,7 +255,7 @@ type ProofStep = {
     range: Range;
     tactic: string;
     // error attached to this step, if any; diagnostics are canonical
-    // @since 2.5.2
+    // @since 2.6.0
     checkingError: Nullable<PpString>;
 };
 
@@ -267,10 +267,10 @@ interface ProofBlock {
     //  Qed. -> 'Opaque'
     //  Abort. -> 'Drop'
     //  no terminator -> null
-    // @since 2.5.2
+    // @since 2.6.0
     qedType: Nullable<'Axiom' | 'Defined' | 'Opaque' | 'Drop'>;
     // true when the whole block has been processed (not a "proved" flag)
-    // @since 2.5.2
+    // @since 2.6.0
     fullyChecked: boolean;
 }
 
@@ -298,7 +298,7 @@ interface DocumentStateResponse {
 Lists the Rocq printing flags (`Printing ...` options with a boolean value) and their values in the Rocq state at a position.
 
 ```typescript
-// @since 2.5.2
+// @since 2.6.0
 interface PrintingOptionsRequest {
     textDocument: VersionedTextDocumentIdentifier;
     position: Position;
@@ -325,7 +325,7 @@ The response is `null`, or a `RequestFailed` error for a name that is not a prin
 Listen to [`prover/proofView`](#proverproofview) for the goals printed with the new value.
 
 ```typescript
-// @since 2.5.2
+// @since 2.6.0
 interface SetPrintingOptionRequest {
     textDocument: TextDocumentIdentifier;
     // For instance "Printing All"
@@ -340,7 +340,7 @@ The response is `null`.
 Listen to [`prover/proofView`](#proverproofview) for the goals printed without the overrides.
 
 ```typescript
-// @since 2.5.2
+// @since 2.6.0
 interface ResetPrintingOptionsRequest {
     textDocument: TextDocumentIdentifier;
 }
