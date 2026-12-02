@@ -187,16 +187,23 @@ let jump_to_definition ~path:_ _ _ _ = None
 [%%else]
 let definition_supported = true
 
-(* The location [loc] that Rocq recorded for [name] in the current document,
-   if it still designates [name].
+(* The current location of [name] in the document, given the location [loc]
+   that Rocq recorded for it when checking the sentence declaring it.
    Editing the text above a checked sentence, without changing what it means,
-   moves the sentence without checking it again, so [loc] can be outdated. *)
+   moves the sentence without checking it again, so [loc] is behind by the
+   [ast_shift] of that sentence.
+   A sentence that is parsed again without being checked again, like the one
+   just below an added comment, loses its shift: we then find no location. *)
 let definition_in_document document name (loc : Loc.t) =
   let raw = Document.raw_document document in
-  if String.equal (RawDocument.string_in_range raw loc.bp loc.ep) name then
-    Some loc
-  else
-    None
+  let relocate (sentence : Document.sentence) =
+    let shift = sentence.ast_shift in
+    let loc = Loc.shift_loc shift shift loc in
+    if sentence.start <= loc.bp && loc.ep <= sentence.stop
+    && String.equal (RawDocument.string_in_range raw loc.bp loc.ep) name
+    then Some loc else None
+  in
+  List.find_map relocate (Document.sentences document)
 
 (* [path] is the file of [document] *)
 let jump_to_definition ~path document vs pos  =

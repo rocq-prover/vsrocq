@@ -579,14 +579,42 @@ let%test_unit "definition.same_document" =
 let%test_unit "definition.same_document_after_edit_above" =
   if DocumentManager.definition_supported then begin
     (* The edit moves the sentences without executing them again, so the
-       location Rocq recorded for [foo] is outdated: we give no location
-       rather than a wrong one *)
+       location Rocq recorded for [foo] is outdated. The sentence declaring
+       [foo] is parsed again, since the comment is just above it, so we do
+       not know how far it moved: we give no location rather than a wrong one *)
                                                 (*          1         2         3         4         5*)
                                                 (*012345678901234567890123456789012345678901234567890*)
     let st, init_events = em_init_test_doc ~text:"Definition foo := true. Definition y := foo." in
     let todo = Sel.Todo.(add init_events (DocumentManager.interpret_to_end ())) in
     let st = handle_dm_events todo st in
     let st = edit_text st ~start:0 ~stop:0 ~text:"(* c *) " in
+    check_no_diag st;
+    [%test_eq: ((int * int) * string) option] (definition_at st 49) None
+  end
+
+let%test_unit "definition.same_document_after_edit_far_above" =
+  if DocumentManager.definition_supported then begin
+    (* The sentence declaring [foo] is moved by the edit, but not parsed again *)
+                                                (*          1         2         3         4         5         6         7*)
+                                                (*01234567890123456789012345678901234567890123456789012345678901234567890*)
+    let st, init_events = em_init_test_doc ~text:"Definition a := true. Definition foo := true. Definition y := foo." in
+    let todo = Sel.Todo.(add init_events (DocumentManager.interpret_to_end ())) in
+    let st = handle_dm_events todo st in
+    let st = edit_text st ~start:0 ~stop:0 ~text:"(* c *) " in
+    check_no_diag st;
+    [%test_eq: ((int * int) * string) option] (definition_at st 70) (Some ((41, 44), test_path))
+  end
+
+let%test_unit "definition.same_document_after_edit_inside" =
+  if DocumentManager.definition_supported then begin
+    (* The edit moves [foo] inside its sentence, which is not executed again:
+       we give no location rather than a wrong one *)
+                                                (*          1         2         3         4         5*)
+                                                (*012345678901234567890123456789012345678901234567890*)
+    let st, init_events = em_init_test_doc ~text:"Definition foo := true. Definition y := foo." in
+    let todo = Sel.Todo.(add init_events (DocumentManager.interpret_to_end ())) in
+    let st = handle_dm_events todo st in
+    let st = edit_text st ~start:11 ~stop:11 ~text:"(* c *) " in
     check_no_diag st;
     [%test_eq: ((int * int) * string) option] (definition_at st 49) None
   end
