@@ -3,7 +3,15 @@ on:
     branches: [ main, coq-master ]
     tags:
       - "v*.*.*"
+    # Documentation-only changes don't trigger a run
+    paths-ignore:
+      - "**/*.md"
+      - "gif/**"
   pull_request:
+    # Documentation-only changes don't trigger a run
+    paths-ignore:
+      - "**/*.md"
+      - "gif/**"
   workflow_dispatch:
 
 # Keeps one run per ref. A second push to a PR cancels the first run instead
