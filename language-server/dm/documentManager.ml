@@ -464,7 +464,9 @@ let check st pos ~pattern =
 
 let jump_to_definition st pos =
   let vs = rocq_state_for st pos in
-  QueryManager.jump_to_definition st.document vs pos
+  QueryManager.jump_to_definition st.document vs pos |>
+  Option.map (fun (range, file) ->
+    range, Option.cata DocumentUri.of_path st.uri file)
 
 let definition_supported = QueryManager.definition_supported
 

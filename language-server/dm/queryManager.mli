@@ -74,7 +74,9 @@ val jump_to_definition :
   Document.document ->
   Vernacstate.t ->
   Lsp.Types.Position.t ->
-  (Lsp.Types.Range.t * string) option
+  (Lsp.Types.Range.t * string option) option
+(** Returns the range of the definition and the file it is in, or [None] as
+    the file if the definition is in the document itself. *)
 
 val get_completions :
   doc_id:int -> vs:Vernacstate.t -> CompletionItems.completion_item list

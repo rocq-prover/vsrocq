@@ -161,7 +161,9 @@ val hover : state -> Position.t -> MarkupContent.t option
 
 val highlight : state -> Position.t -> Range.t list
 
-val jump_to_definition : state -> Position.t -> (Range.t * string) option
+val jump_to_definition : state -> Position.t -> (Range.t * DocumentUri.t) option
+(** [jump_to_definition st pos] returns the location of the definition of the
+    identifier at [pos], which may be in the document itself. *)
 
 val definition_supported : bool
 (** [false] on Rocq versions where [jump_to_definition] always returns [None]. *)

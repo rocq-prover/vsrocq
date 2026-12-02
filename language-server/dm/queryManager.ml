@@ -186,6 +186,41 @@ let definition_supported = false
 let jump_to_definition _ _ _ = None
 [%%else]
 let definition_supported = true
+
+(* Identifiers declared by a sentence, as computed by Rocq's classifier *)
+let declared_ids (sentence : Document.sentence) =
+  match sentence.ast with
+  | Document.Error _ -> []
+  | Document.Parsed { classification = Vernacextend.VtStartProof (_, ids) }
+  | Document.Parsed { classification = Vernacextend.VtSideff (ids, _) } -> ids
+  | Document.Parsed _ -> []
+
+(* Finds [name] in the current document, given the location [loc] that Rocq
+   recorded for it.
+   [loc] holds the offsets the identifier had when its sentence was executed.
+   Editing the text above an executed sentence moves it without executing it
+   again, so [loc] can be outdated. We hence only trust it if it still
+   designates [name], and otherwise look for the closest sentence declaring
+   [name]. *)
+let definition_in_document document name (loc : Loc.t) =
+  let raw = Document.raw_document document in
+  if String.equal (RawDocument.string_in_range raw loc.bp loc.ep) name then
+    Some loc
+  else
+    let id = Names.Id.of_string name in
+    let distance (l : Loc.t) = abs (l.bp - loc.bp) in
+    let closest best sentence =
+      if not (List.exists (Names.Id.equal id) (declared_ids sentence)) then best
+      else
+        match find_all_ident (Document.tokens_of_sentence sentence) name, best with
+        | [], _ -> best
+        | l :: _, Some b when distance b <= distance l -> best
+        | l :: _, _ -> Some l
+    in
+    List.fold_left closest None (Document.sentences document)
+
+(* The result is [range, Some file] for a definition in another file and
+   [range, None] for a definition in the current document *)
 let jump_to_definition document vs pos  =
   let _side_effect_needed_ = context_of_vernac_state vs in
   let raw = Document.raw_document document in
@@ -205,7 +240,10 @@ let jump_to_definition document vs pos  =
           | None -> None
           | Some loc ->
             begin match loc.Loc.fname with
-              | Loc.ToplevelInput | InFile  { dirpath = None } -> None
+              | Loc.ToplevelInput | InFile  { dirpath = None } ->
+                let name = Names.Id.to_string (Libnames.qualid_basename qid) in
+                definition_in_document document name loc |>
+                Option.map (fun loc -> RawDocument.range_of_loc raw loc, None)
               | InFile { dirpath = Some dp } ->
                   let f = Loadpath.locate_absolute_library @@ Libnames.dirpath_of_string dp in
                   begin match f with
@@ -215,7 +253,7 @@ let jump_to_definition document vs pos  =
                         let start_pos = Position.create ~character:(loc.bp - loc.bol_pos) ~line:(loc.line_nb - 1) in
                         let end_pos = Position.create ~character:(loc.ep - loc.bol_pos) ~line:(loc.line_nb - 1) in
                         let range = Range.create ~start:start_pos ~end_:end_pos in
-                        Some (range, f)
+                        Some (range, Some f)
                       else
                         None
                       )
@@ -326,7 +364,7 @@ let jump_to_definition document vs pos =
   ProverThread.try_run ~doc_id:(Document.id document) ~name:"jump_to_definition" ~timeout
     (fun () -> jump_to_definition document vs pos) |>
   to_option |> Option.flatten |>
-  Option.map (fun (range, file) -> range, DuneInteraction.prefer_source file)
+  Option.map (fun (range, file) -> range, Option.map DuneInteraction.prefer_source file)
 
 let locate ~doc_id ~printing ~vs ~pattern =
   ProverThread.try_run ~doc_id ~name:"locate" ~timeout (fun () -> locate ~printing ~vs ~pattern) |>
