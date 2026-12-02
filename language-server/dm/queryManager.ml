@@ -187,37 +187,16 @@ let jump_to_definition _ _ _ = None
 [%%else]
 let definition_supported = true
 
-(* Identifiers declared by a sentence, as computed by Rocq's classifier *)
-let declared_ids (sentence : Document.sentence) =
-  match sentence.ast with
-  | Document.Error _ -> []
-  | Document.Parsed { classification = Vernacextend.VtStartProof (_, ids) }
-  | Document.Parsed { classification = Vernacextend.VtSideff (ids, _) } -> ids
-  | Document.Parsed _ -> []
-
-(* Finds [name] in the current document, given the location [loc] that Rocq
-   recorded for it.
-   [loc] holds the offsets the identifier had when its sentence was executed.
-   Editing the text above an executed sentence moves it without executing it
-   again, so [loc] can be outdated. We hence only trust it if it still
-   designates [name], and otherwise look for the closest sentence declaring
-   [name]. *)
+(* The location [loc] that Rocq recorded for [name] in the current document,
+   if it still designates [name].
+   Editing the text above a checked sentence, without changing what it means,
+   moves the sentence without checking it again, so [loc] can be outdated. *)
 let definition_in_document document name (loc : Loc.t) =
   let raw = Document.raw_document document in
   if String.equal (RawDocument.string_in_range raw loc.bp loc.ep) name then
     Some loc
   else
-    let id = Names.Id.of_string name in
-    let distance (l : Loc.t) = abs (l.bp - loc.bp) in
-    let closest best sentence =
-      if not (List.exists (Names.Id.equal id) (declared_ids sentence)) then best
-      else
-        match find_all_ident (Document.tokens_of_sentence sentence) name, best with
-        | [], _ -> best
-        | l :: _, Some b when distance b <= distance l -> best
-        | l :: _, _ -> Some l
-    in
-    List.fold_left closest None (Document.sentences document)
+    None
 
 (* The result is [range, Some file] for a definition in another file and
    [range, None] for a definition in the current document *)
