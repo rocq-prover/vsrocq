@@ -555,3 +555,78 @@ let%test_unit "print" =
     (print st ~pattern:"Table Printing Coercions");
   [%test_pred: (string, string) Result.t] Result.is_error (print st ~pattern:"undefined_name");
   check_no_diag st
+
+(* The character range and document of the definition of the identifier at [loc] *)
+let definition_at st loc =
+  let raw = Document.raw_document @@ DocumentManager.Internal.document st in
+  let pos = RawDocument.position_of_loc raw loc in
+  Option.map (DocumentManager.jump_to_definition st pos) ~f:(fun (range, file) ->
+    (range.Lsp.Types.Range.start.character, range.end_.character), file)
+
+let test_path = Lsp.Types.DocumentUri.to_path test_uri
+
+let%test_unit "definition.same_document" =
+  if DocumentManager.definition_supported then begin
+                                                (*          1         2         3         4*)
+                                                (*01234567890123456789012345678901234567890*)
+    let st, init_events = em_init_test_doc ~text:"Definition x := true. Definition y := x." in
+    let todo = Sel.Todo.(add init_events (DocumentManager.interpret_to_end ())) in
+    let st = handle_dm_events todo st in
+    check_no_diag st;
+    [%test_eq: ((int * int) * string) option] (definition_at st 38) (Some ((11, 12), test_path))
+  end
+
+let%test_unit "definition.same_document_after_edit_above" =
+  if DocumentManager.definition_supported then begin
+    (* The edit moves the sentences without executing them again, so the
+       location Rocq recorded for [foo] is outdated. The sentence declaring
+       [foo] is parsed again, since the comment is just above it, so we do
+       not know how far it moved: we give no location rather than a wrong one *)
+                                                (*          1         2         3         4         5*)
+                                                (*012345678901234567890123456789012345678901234567890*)
+    let st, init_events = em_init_test_doc ~text:"Definition foo := true. Definition y := foo." in
+    let todo = Sel.Todo.(add init_events (DocumentManager.interpret_to_end ())) in
+    let st = handle_dm_events todo st in
+    let st = edit_text st ~start:0 ~stop:0 ~text:"(* c *) " in
+    check_no_diag st;
+    [%test_eq: ((int * int) * string) option] (definition_at st 49) None
+  end
+
+let%test_unit "definition.same_document_after_edit_far_above" =
+  if DocumentManager.definition_supported then begin
+    (* The sentence declaring [foo] is moved by the edit, but not parsed again *)
+                                                (*          1         2         3         4         5         6         7*)
+                                                (*01234567890123456789012345678901234567890123456789012345678901234567890*)
+    let st, init_events = em_init_test_doc ~text:"Definition a := true. Definition foo := true. Definition y := foo." in
+    let todo = Sel.Todo.(add init_events (DocumentManager.interpret_to_end ())) in
+    let st = handle_dm_events todo st in
+    let st = edit_text st ~start:0 ~stop:0 ~text:"(* c *) " in
+    check_no_diag st;
+    [%test_eq: ((int * int) * string) option] (definition_at st 70) (Some ((41, 44), test_path))
+  end
+
+let%test_unit "definition.same_document_after_edit_inside" =
+  if DocumentManager.definition_supported then begin
+    (* The edit moves [foo] inside its sentence, which is not executed again:
+       we give no location rather than a wrong one *)
+                                                (*          1         2         3         4         5*)
+                                                (*012345678901234567890123456789012345678901234567890*)
+    let st, init_events = em_init_test_doc ~text:"Definition foo := true. Definition y := foo." in
+    let todo = Sel.Todo.(add init_events (DocumentManager.interpret_to_end ())) in
+    let st = handle_dm_events todo st in
+    let st = edit_text st ~start:11 ~stop:11 ~text:"(* c *) " in
+    check_no_diag st;
+    [%test_eq: ((int * int) * string) option] (definition_at st 49) None
+  end
+
+let%test_unit "definition.same_document_constructor" =
+  if DocumentManager.definition_supported then begin
+                                                (*          1         2         3         4         5*)
+                                                (*012345678901234567890123456789012345678901234567890*)
+    let st, init_events = em_init_test_doc ~text:"Inductive t := A | B. Definition y := B." in
+    let todo = Sel.Todo.(add init_events (DocumentManager.interpret_to_end ())) in
+    let st = handle_dm_events todo st in
+    check_no_diag st;
+    [%test_eq: ((int * int) * string) option] (definition_at st 38) (Some ((19, 20), test_path))
+  end
+
