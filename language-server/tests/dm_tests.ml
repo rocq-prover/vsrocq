@@ -560,9 +560,8 @@ let%test_unit "print" =
 let definition_at st loc =
   let raw = Document.raw_document @@ DocumentManager.Internal.document st in
   let pos = RawDocument.position_of_loc raw loc in
-  Option.map (DocumentManager.jump_to_definition st pos) ~f:(fun (range, uri) ->
-    (range.Lsp.Types.Range.start.character, range.end_.character),
-    Lsp.Types.DocumentUri.to_path uri)
+  Option.map (DocumentManager.jump_to_definition st pos) ~f:(fun (range, file) ->
+    (range.Lsp.Types.Range.start.character, range.end_.character), file)
 
 let test_path = Lsp.Types.DocumentUri.to_path test_uri
 

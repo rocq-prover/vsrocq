@@ -71,12 +71,13 @@ val definition_supported : bool
 (** [false] on Rocq versions where [jump_to_definition] always returns [None]. *)
 
 val jump_to_definition :
+  path:string ->
   Document.document ->
   Vernacstate.t ->
   Lsp.Types.Position.t ->
-  (Lsp.Types.Range.t * string option) option
-(** Returns the range of the definition and the file it is in, or [None] as
-    the file if the definition is in the document itself. *)
+  (Lsp.Types.Range.t * string) option
+(** Returns the range of the definition and the file it is in. [path] is the
+    file of the document, where the definition may be. *)
 
 val get_completions :
   doc_id:int -> vs:Vernacstate.t -> CompletionItems.completion_item list

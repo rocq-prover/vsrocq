@@ -433,6 +433,7 @@ let textDocumentDefinition params =
   match Dm.DocumentManager.jump_to_definition st position with
   | None -> log.debug (fun () -> "[textDocumentDefinition] could not find symbol location"); Ok None, []
   | Some (range, uri) ->
+    let uri = DocumentUri.of_path uri in
     let location = Location.create ~range:range ~uri:uri in
     Ok (Some (`Location [location])), []
 
