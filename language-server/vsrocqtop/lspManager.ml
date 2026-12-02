@@ -38,6 +38,7 @@ let get_init_state () =
 type tab = { st : Dm.DocumentManager.state; visible : bool }
 
 let states : (string, tab) Hashtbl.t = Hashtbl.create 39
+let pending_resets : (string, Jsonrpc.Id.t * (unit -> unit)) Hashtbl.t = Hashtbl.create 3
 
 let max_memory_usage  = ref 4000000000
 
@@ -71,6 +72,7 @@ type event =
  | LspManagerEvent of lsp_event
  | DocumentManagerEvent of DocumentUri.t * Dm.DocumentManager.event
  | ResumeDeferredRequests of string
+ | FinishReset of (unit -> event Sel.Event.t list)
  | Notification of notification
  | LogEvent of Dm.Log.event
 
@@ -106,15 +108,24 @@ let output_json obj =
   log.debug (fun () -> "sent: " ^ Yojson.Safe.pretty_to_string ~std:true obj);
   ignore(Unix.write_substring Unix.stdout s 0 (String.length s)) (* TODO ERROR *)
 
+let output_error id code message =
+  let response_error = Jsonrpc.Response.Error.make ~code ~message () in
+  output_json @@ Jsonrpc.Response.(yojson_of_t @@ error id response_error)
+
+let output_request_cancelled id =
+  output_error id Jsonrpc.Response.Error.Code.RequestCancelled "Request cancelled"
+
+let cancel_pending_reset path =
+  match Hashtbl.find_opt pending_resets path with
+  | None -> ()
+  | Some (id, cancel) ->
+    Hashtbl.remove pending_resets path;
+    cancel ();
+    output_request_cancelled id
+
 let cancel_deferred_requests pred st =
   let cancelled, st = Dm.DocumentManager.take_deferred_requests pred st in
-  List.iter (fun request ->
-    let response_error = Jsonrpc.Response.Error.make
-      ~code:Jsonrpc.Response.Error.Code.RequestCancelled
-      ~message:"Request cancelled" ()
-    in
-    output_json @@ Jsonrpc.Response.(yojson_of_t @@ error request.Jsonrpc.Request.id response_error)
-  ) cancelled;
+  List.iter (fun request -> output_request_cancelled request.Jsonrpc.Request.id) cancelled;
   if cancelled <> [] && not (Dm.DocumentManager.has_deferred_requests st) then
     Dm.DocumentManager.release_parsed_event st
   else st
@@ -320,21 +331,23 @@ let reset_observe_ids () =
 (* in these rocq versions init_runtime called globally for the process includes init_document
    this means in these versions we do not support local _CoqProject except for the effect on injections
    (eg -noinit) *)
-let init_document _ vst = vst
+let document_initializer _ _ = None
 [%%else]
-let init_document local_args vst =
-  let () = Vernacstate.unfreeze_full_state vst in
-  let () = Coqinit.init_document local_args in
-  Vernacstate.freeze_full_state ()
+let document_initializer local_args vst =
+  (* Capture the parsed project options so Reset can rediscover load paths
+     without reading a project file that may now be incomplete. *)
+  Some (fun () ->
+    Vernacstate.unfreeze_full_state vst;
+    Coqinit.init_document local_args;
+    Vernacstate.freeze_full_state ())
 [%%endif]
 
 let open_new_document uri text =
   let vst = get_init_state () in
   let local_args = Args.get_local_args (Args.Document (DocumentUri.to_path uri)) in
-  let vst = init_document local_args vst in
-  let st, events = try Dm.DocumentManager.init vst ~opts:(Coqargs.injection_commands local_args) uri ~text with
-    e -> raise e
-  in
+  let refresh_initial_state = document_initializer local_args vst in
+  let opts = Coqargs.injection_commands local_args in
+  let st, events = Dm.DocumentManager.init ?refresh_initial_state vst ~opts uri ~text in
   Hashtbl.add states (DocumentUri.to_path uri) { st ; visible = true; };
   update_view uri st;
   inject_dm_events (uri, events)
@@ -408,6 +421,7 @@ let consider_purge_invisible_tabs () =
 let textDocumentDidClose params =
   let Lsp.Types.DidCloseTextDocumentParams.{ textDocument } = params in
   let path = DocumentUri.to_path textDocument.uri in
+  cancel_pending_reset path;
   with_document_or ~default:() "textDocumentDidClose" textDocument.uri (fun { st } ->
     let st = cancel_deferred_requests (fun _ -> true) st in
     replace_state path st false);
@@ -533,14 +547,6 @@ let documentSymbol params =
   let symbols = Dm.DocumentManager.get_document_symbols st in
   Ok(Some (`DocumentSymbol symbols)), []
 
-let rocqtopResetRocq params =
-  let Request.Client.ResetParams.{ textDocument = { uri } } = params in
-  let@ { st; visible } = with_document_request "resetRocq" uri in
-  let st, events = Dm.DocumentManager.reset st in
-  replace_state (DocumentUri.to_path uri) st visible;
-  update_view uri st;
-  Ok(()), (uri,events) |> inject_dm_events
-
 let rocqtopInterpretToEnd params =
   let Notification.Client.InterpretToEndParams.{ textDocument = { uri } } = params in
   let@ _ = with_document "interpretToEnd" uri in
@@ -645,7 +651,7 @@ let dispatch_std_request : type a. a Lsp.Client_request.t -> (a, error) result *
 
 let dispatch_request : type a. a Request.Client.t -> (a,error) result * events = function
   | Std req -> dispatch_std_request req
-  | Reset params -> rocqtopResetRocq params
+  | Reset _ -> Error {message="Reset is handled asynchronously"; code=None}, []
   | About params -> rocqtopAbout params
   | Check params -> rocqtopCheck params
   | Locate params -> rocqtopLocate params
@@ -678,16 +684,61 @@ let output_success : type a. Jsonrpc.Request.t -> a Request.Client.t -> a -> uni
   let response = Request.Client.yojson_of_result typed_request response in
   output_json @@ Jsonrpc.Response.(yojson_of_t @@ ok request.id response)
 
+let rocqtopResetRocq (request : Jsonrpc.Request.t) params =
+  let Request.Client.ResetParams.{ textDocument = { uri } } = params in
+  let path = DocumentUri.to_path uri in
+  let fail message =
+    output_error request.id Jsonrpc.Response.Error.Code.RequestFailed message;
+    []
+  in
+  let publish visible (st, events) =
+    replace_state path st visible;
+    update_view uri st;
+    output_success request (Request.Client.Reset params) ();
+    inject_dm_events (uri, events)
+  in
+  let rec install snapshot ({ st; visible } as tab) =
+    match Dm.DocumentManager.finish_reset snapshot st with
+    | None -> prepare tab
+    | Some reset -> publish visible reset
+  and prepare { st; visible } =
+    match Dm.DocumentManager.prepare_reset st with
+    | None -> publish visible (Dm.DocumentManager.reset st)
+    | Some (promise, cancel_job) ->
+      let event = Sel.On.promise ~name:"reset" ~priority:Dm.PriorityManager.launch_parsing promise (fun result ->
+        FinishReset (fun () ->
+          match Hashtbl.find_opt pending_resets path with
+          | Some (id, _) when Jsonrpc.Id.equal id request.id ->
+            Hashtbl.remove pending_resets path;
+            begin match result, Hashtbl.find_opt states path with
+            | Sel.Promise.Fulfilled (Terminated snapshot), Some tab -> install snapshot tab
+            | Sel.Promise.Fulfilled (Aborted message), _ -> fail (Pp.string_of_ppcmds message)
+            | Sel.Promise.Rejected exn, _ -> fail (Printexc.to_string exn)
+            | _ -> output_request_cancelled request.id; []
+            end
+          | _ -> [])) in
+      let cancel_event = Sel.Event.get_cancellation_handle event in
+      Hashtbl.replace pending_resets path (request.id, (fun () ->
+        Sel.Event.cancel cancel_event;
+        cancel_job ()));
+      [event]
+  in
+  match Hashtbl.find_opt states path with
+  | Some ({ visible = true; _ } as tab) -> cancel_pending_reset path; prepare tab
+  | _ -> fail "Document does not exist"
+
 let dispatch_decoded_and_respond : type a. Jsonrpc.Request.t -> a Request.Client.t -> events =
   fun request typed_request ->
-  let response, events = dispatch_request typed_request in
-  begin match response with
-  | Error {code; message} ->
-    let code = Option.default Jsonrpc.Response.Error.Code.RequestFailed code in
-    output_json @@ Jsonrpc.Response.(yojson_of_t @@ error request.id (Error.make ~code ~message ()))
-  | Ok response -> output_success request typed_request response
-  end;
-  events
+  match typed_request with
+  | Reset params -> rocqtopResetRocq request params
+  | _ ->
+    let response, events = dispatch_request typed_request in
+    begin match response with
+    | Error {code; message} ->
+      output_error request.id (Option.default Jsonrpc.Response.Error.Code.RequestFailed code) message
+    | Ok response -> output_success request typed_request response
+    end;
+    events
 
 let dispatch_and_respond request =
   match Request.Client.t_of_jsonrpc request with
@@ -748,6 +799,9 @@ let dispatch_std_notification =
   | ChangeConfiguration params -> log_notification "workspace/didChangeConfiguration";
     workspaceDidChangeConfiguration params
   | CancelRequest id ->
+    let reset_path = Hashtbl.fold (fun path (pending_id, _) found ->
+      if Jsonrpc.Id.equal id pending_id then Some path else found) pending_resets None in
+    Option.iter cancel_pending_reset reset_path;
     cancel_deferred_request id;
     []
   | n when is_initialized n -> []
@@ -813,6 +867,7 @@ let handle_event = function
     inject_dm_events (uri, events)
   | ResumeDeferredRequests path ->
     resume_deferred_requests path
+  | FinishReset finish -> finish ()
   | Notification notification ->
     begin match notification with
     | QueryResultNotification params ->
@@ -827,6 +882,7 @@ let pr_event fmt = function
     Format.fprintf fmt "%a" Dm.DocumentManager.pp_event e
   | ResumeDeferredRequests path ->
     Format.fprintf fmt "ResumeDeferredRequests %s" path
+  | FinishReset _ -> Format.fprintf fmt "FinishReset"
   | Notification _ -> Format.fprintf fmt "notif"
   | LogEvent _ -> Format.fprintf fmt "debug"
 
