@@ -44,11 +44,16 @@ export class TestContext {
             copy,
             { overwrite: true },
         );
-        this.copies.push(copy);
+        this.trackFile(copy);
 
         const doc = await vscode.workspace.openTextDocument(copy);
         await vscode.window.showTextDocument(doc, { preview: false });
         return copy;
+    }
+
+    /** Registers another temporary path, such as a fixture rename destination. */
+    trackFile(uri: vscode.Uri): void {
+        this.copies.push(uri);
     }
 
     /**
@@ -78,7 +83,16 @@ export class TestContext {
         );
 
         for (const copy of this.copies.splice(0)) {
-            await vscode.workspace.fs.delete(copy);
+            try {
+                await vscode.workspace.fs.delete(copy);
+            } catch (error) {
+                if (
+                    !(error instanceof vscode.FileSystemError) ||
+                    error.code !== "FileNotFound"
+                ) {
+                    throw error;
+                }
+            }
         }
 
         for (const reset of this.settingsToReset.splice(0)) {
