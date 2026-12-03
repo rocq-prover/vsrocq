@@ -1,7 +1,6 @@
 # Rocq Language Server Protocol
 
 VsRocq follows version 3.17 of the [language server protocol](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/).
-This document describes the protocol of VsRocq 2.5.1.
 We implement a few custom requests and notifications, which we detail here.
 
 - [Standard Protocol Support](#standard-protocol-support)
