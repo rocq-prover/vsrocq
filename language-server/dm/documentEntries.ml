@@ -526,6 +526,10 @@ let apply_classification (document: Document.document) (sentence: Document.sente
       close_subproof_region raw state range.start
     | None -> state
     end
+  | VtMeta when Scheduler.is_restart ast ->
+    let range = Document.range_of_id document sentence.id in
+    let state = begin_proof state range.start in
+    close_proof_subregions raw state range.start
   | VtQed _ ->
     let range = Document.range_of_id document sentence.id in
     let state = close_proof_subregions raw state range.start in
@@ -693,9 +697,11 @@ let sentence_classification (sentence: Document.sentence) =
   | Document.Error _ -> None
   | Document.Parsed { classification; _ } -> Some classification
 
-let is_proof_sentence = function
-  | Some (Vernacextend.VtProofStep _ | Vernacextend.VtQed _) -> true
-  | _ -> false
+let is_proof_sentence (sentence: Document.sentence) =
+  match sentence.ast with
+  | Parsed { classification = Vernacextend.(VtProofStep _ | VtQed _); _ } -> true
+  | Parsed { ast; _ } -> Scheduler.is_restart ast
+  | Error _ -> false
 
 let is_proof_end = function
   | Some (Vernacextend.VtQed _) -> true
@@ -714,7 +720,7 @@ let proof_sentences (theorem: Document.sentence) (sentences: Document.sentence l
     | [] -> List.rev acc
     | sentence :: rest ->
       let classification = sentence_classification sentence in
-      let acc = if is_proof_sentence classification then sentence :: acc else acc in
+      let acc = if is_proof_sentence sentence then sentence :: acc else acc in
       if is_proof_end classification then List.rev acc else collect acc rest
   in
   collect [] (sentences_after theorem sentences)

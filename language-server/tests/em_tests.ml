@@ -263,3 +263,48 @@ let%test_unit "exec: sentence after an inserted definition checked again" =
 
 let%test_unit "exec: qed checked again after a step inserted before it" =
   check_no_error (insert_and_run ~text:"Lemma x : True. Proof. Qed." ~at:23 ~insert:"exact I. ")
+
+let run_to_end text spec =
+  let st, events = em_init_test_doc ~text in
+  let st, sentences = dm_parse st spec in
+  let st = handle_dm_events Sel.Todo.(add events (DocumentManager.interpret_to_end ())) st in
+  st, sentences
+
+let check_errors st n =
+  [%test_eq: int] n (List.length (Document.all_checking_errors (DocumentManager.Internal.document st)))
+
+let%test_unit "exec: restart" =
+  let text = "Lemma x : True /\\ True. Proof. split. Restart. split. - exact I. Restart. split. { exact I. Restart. exact (conj I I). Qed. Check x." in
+  List.iter ExecutionManager.[CheckProofsInMaster; DelegateProofsToWorkers { number_of_workers = 1 }; SkipProofs] ~f:(fun mode ->
+    set_delegation_mode mode;
+    let st, events = em_init_test_doc ~text in
+    let st = handle_dm_events Sel.Todo.(add events (DocumentManager.interpret_to_end ())) st in
+    check_errors st 0);
+  ExecutionManager.set_default_options ()
+
+let%test_unit "exec: restart needs a whole new proof" =
+  let st, (s1, (s2, (s3, (s4, ())))) = run_to_end "Lemma x : True. exact I. Restart. Qed." (P(P(P(P O)))) in
+  check_errors st 1;
+  check_diag st [ D (s4.id,Error,".*incomplete proof.*") ]
+
+let%test_unit "exec: restart recovers from errors and reports them" =
+  let st, (s1, (s2, (s3, (s4, (s5, ()))))) = run_to_end "Lemma x : True. apply foobar. Restart. exact I. Qed." (P(P(P(P(P O))))) in
+  check_errors st 1;
+  check_diag st [ D (s2.id,Error,".*foobar.*") ]
+
+let%test_unit "exec: restart nested proof" =
+  let st, _ = run_to_end "Set Nested Proofs Allowed. Lemma x : True. Lemma y : False -> True. idtac. Restart. intros f. exact I. Qed. exact I. Qed." (P(P(P(P(P(P(P(P(P(P O)))))))))) in
+  check_errors st 0
+
+let%test_unit "exec: restart of a proof that failed to start" =
+  let st, (s1, (s2, (s3, ()))) = run_to_end "Lemma x : foobar. idtac. Restart." (P(P(P O))) in
+  check_diag st [ D (s3.id,Error,".*Cannot restart.*") ]
+
+let%test_unit "exec: restart of a nested proof that failed to start" =
+  let st, (s1, (s2, (s3, (s4, ())))) = run_to_end "Set Nested Proofs Allowed. Lemma x : True. Lemma y : foobar. Restart." (P(P(P(P O)))) in
+  check_diag st [ D (s4.id,Error,".*Cannot restart.*") ]
+
+let%test_unit "exec: restart after a side effect" =
+  let st, (s1, (s2, (s3, (s4, (s5, ()))))) = run_to_end "Lemma x : True. Definition f := 0. Restart. exact I. Qed." (P(P(P(P(P O))))) in
+  check_errors st 1;
+  check_diag st [ D (s3.id,Error,".*side effects.*") ]
