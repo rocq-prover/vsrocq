@@ -74,6 +74,7 @@ type prepared_task =
   | PSkippedProofTerminator of executable_sentence
   | PQuery of executable_sentence
   | PDelegate of delegated_task
+  | PRestartCurrentProof of { id: sentence_id; opener_id: sentence_id; synterp : Vernacstate.Synterp.t }
 
 module ProofJob = struct
   type update_request =
@@ -126,6 +127,7 @@ let get_id_of_executed_task task =
   | PExec {id} -> id
   | PSkippedProofTerminator {id} -> id
   | PQuery {id} -> id
+  | PRestartCurrentProof {id} -> id
   | PDelegate {terminator_id} -> terminator_id
 
 let options = ref default_options
@@ -261,7 +263,7 @@ let id_of_last_task ~default l =
 
 let view_task = function
   | PSkip { id } | PExec { id } | PSkippedProofTerminator { id }
-  | PQuery { id } | PBlock { id } -> `Local id
+  | PQuery { id } | PBlock { id } | PRestartCurrentProof { id } -> `Local id
   | PDelegate { opener_id; terminator_id; tasks } ->
       let first = id_of_first_task ~default:terminator_id tasks in
       let last = id_of_last_task ~default:terminator_id tasks in
@@ -345,6 +347,7 @@ let prepare_task task : prepared_task list =
   | Block { id; synterp; error } -> [PBlock {id; synterp; error}]
   | Exec e -> [PExec e]
   | Query e -> [PQuery e]
+  | RestartCurrentProof { id; opener_id; synterp } -> [PRestartCurrentProof { id; opener_id; synterp }]
   | OpaqueProof { terminator; opener_id; tasks; proof_using} ->
       match !options.delegation_mode with
       | DelegateProofsToWorkers _ ->
@@ -507,6 +510,18 @@ let execute st document vs task : state * execution_result =
       let vs = { vs with Vernacstate.synterp } in
       let ast_shift = Document.ast_shift document id in
       st, promise_execution ~doc_id:st.feedback_pipe.doc_id ~state_id:id ~st:vs ~error_recovery ~ast_shift ast
+  | PRestartCurrentProof { id; opener_id; synterp } ->
+      let vs, v =
+        match find_fulfilled_opt document opener_id with
+        | Some (Success (Some opener_vs)) ->
+            let vs = { opener_vs with Vernacstate.synterp } in
+            vs, success vs
+        | _ -> (* the opener is an ancestor, so it was executed and failed *)
+            let vs = { vs with Vernacstate.synterp } in
+            vs, error None None (Pp.str "Cannot restart: the proof could not be started.") vs
+      in
+      let exec_error = exec_error_of_execution_status id v in
+      st, Done { updates = [id, v]; vs; events = []; exec_error }
   | PDelegate { terminator_id; opener_id; last_step_id; tasks; proof_using } ->
       match find_fulfilled_opt document opener_id with
       | Some (Success _) ->

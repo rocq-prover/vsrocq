@@ -48,6 +48,8 @@ type task =
                      tasks : executable_sentence list; (* non empty list *)
                    }
   | Query of executable_sentence
+  | RestartCurrentProof of { id: sentence_id; opener_id: sentence_id; synterp : Vernacstate.Synterp.t }
+  (** Go back to the state after [opener_id], which opened the current proof *)
 
 type schedule
 (** Holds the dependencies among sentences and a schedule to evaluate all
@@ -61,6 +63,9 @@ val schedule_sentence : sentence_id * (Synterp.vernac_control_entry * Vernacexpr
 (** Identifies the structure of the document and dependencies between sentences
     in order to easily compute the tasks to interpret the a sentence.
     Input sentence is None on parsing error. *)
+
+val is_restart : Synterp.vernac_control_entry -> bool
+(** The Restart command, without control prefixes such as Time or Fail *)
 
 val task_for_sentence : schedule -> sentence_id -> sentence_id option * task
 (** Finds the task to be performed and the state on which the task should run *)
