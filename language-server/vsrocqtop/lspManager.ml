@@ -667,6 +667,9 @@ let deferred_request_target : type a. a Request.Client.t -> string option =
   | Std (Lsp.Client_request.TextDocumentFoldingRange params) ->
     let Lsp.Types.FoldingRangeParams.{ textDocument = { uri }; _ } = params in
     Some (DocumentUri.to_path uri)
+  | DocumentState params ->
+    let ExtProtocol.Request.Client.DocumentStateParams.{ textDocument = { uri }; _ } = params in
+    Some (DocumentUri.to_path uri)
   | _ -> None
 
 let defer_request request path st visible =
