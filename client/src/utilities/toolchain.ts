@@ -69,7 +69,7 @@ export default class VsRocqToolchainManager implements Disposable {
     public getServerConfiguration(): ServerOptions {
         const args = getConfigurationOption("args") as string[];
         const serverOptions: ServerOptions = {
-            command: this._vsrocqtopPath,
+            command: `"${this._vsrocqtopPath}"`,
             args,
             options: {
                 cwd: workspace.rootPath,
