@@ -1,4 +1,4 @@
-import { exec } from "node:child_process";
+import { exec, execFile } from "node:child_process";
 import { workspace } from "vscode";
 import { Disposable } from "vscode-languageclient";
 import { ServerOptions } from "vscode-languageclient/node";
@@ -129,10 +129,8 @@ export default class VsRocqToolchainManager implements Disposable {
     private vsrocqtopWhere(): Promise<void> {
         const args = getConfigurationOption("args") as string[];
         const options = ["-without-project-file", "-where"].concat(args);
-        const cmd = [this._vsrocqtopPath].concat(options).join(" ");
         // fallback for < 2.4.0
         const pre240options = ["-where"].concat(args);
-        const pre240cmd = [this._vsrocqtopPath].concat(pre240options).join(" ");
 
         return new Promise(
             (resolve, reject: (reason: ToolchainError) => void) => {
@@ -157,18 +155,20 @@ export default class VsRocqToolchainManager implements Disposable {
                     });
                 };
 
-                exec(
-                    cmd,
+                execFile(
+                    this._vsrocqtopPath,
+                    options,
                     { cwd: workspace.rootPath },
                     (error, stdout, stderr1) => {
                         if (error) {
-                            exec(
-                                pre240cmd,
+                            execFile(
+                                this._vsrocqtopPath,
+                                pre240options,
                                 { cwd: workspace.rootPath },
                                 (error, stdout, stderr2) => {
                                     if (error) {
                                         onError(
-                                            `${cmd}\n${stderr1}\n\n${pre240cmd}\n${stderr2}\n`,
+                                            `"${this._vsrocqtopPath}" ${options.join(" ")}\n${stderr1}\n\n${this._vsrocqtopPath}' ${pre240options.join(" ")}\n${stderr2}\n`,
                                         );
                                     } else {
                                         onSuccess(stdout);
@@ -187,29 +187,35 @@ export default class VsRocqToolchainManager implements Disposable {
     private rocqVersion(): Promise<void> {
         const args = getConfigurationOption("args") as string[];
         const options = ["-v"].concat(args);
-        const cmd = [this._vsrocqtopPath].concat(options).join(" ");
 
         return new Promise((resolve, reject: (reason: string) => void) => {
-            exec(cmd, { cwd: workspace.rootPath }, (error, stdout, stderr) => {
-                if (error) {
-                    reject(stderr);
-                } else {
-                    this._versionFullOutput = stdout;
-                    const version = parseRocqVersion(stdout);
-                    if (version) {
-                        this._rocqVersion = version;
+            execFile(
+                this._vsrocqtopPath,
+                options,
+                { cwd: workspace.rootPath },
+                (error, stdout, stderr) => {
+                    if (error) {
+                        reject(stderr);
                     } else {
-                        Client.writeToVsrocqChannel(
-                            "[Toolchain] Could not find the Rocq version in the output of " +
-                                cmd +
-                                ":\n" +
-                                stdout,
-                        );
-                        this._rocqVersion = "unknown";
+                        this._versionFullOutput = stdout;
+                        const version = parseRocqVersion(stdout);
+                        if (version) {
+                            this._rocqVersion = version;
+                        } else {
+                            Client.writeToVsrocqChannel(
+                                '[Toolchain] Could not find the Rocq version in the output of "' +
+                                    this._vsrocqtopPath +
+                                    '" ' +
+                                    options.join(" ") +
+                                    ":\n" +
+                                    stdout,
+                            );
+                            this._rocqVersion = "unknown";
+                        }
+                        resolve();
                     }
-                    resolve();
-                }
-            });
+                },
+            );
         });
     }
 }
