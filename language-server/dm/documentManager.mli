@@ -54,9 +54,10 @@ val await_parsed_event : state -> state * unit Sel.Event.t option
 val release_parsed_event : state -> state
 (** Releases the event registered by [await_parsed_event], if any, and clears its resolver. *)
 
-val init : Vernacstate.t -> opts:Coqargs.injection_command list -> DocumentUri.t -> text:string -> state * events
-(** [init st opts uri text] initializes the document manager with initial vernac state
-    [st] on which command line opts will be set. *)
+val init : ?refresh_initial_state:(unit -> Vernacstate.t) -> Vernacstate.t -> opts:Coqargs.injection_command list -> DocumentUri.t -> text:string -> state * events
+(** Initialize with the given vernacular state and injection commands.
+    When supplied, [refresh_initial_state] provides the state before starting
+    the library both at open and on subsequent resets. *)
 
 val apply_text_edits : state -> text_edit list -> state * events
 (** [apply_text_edits doc edits] updates the text of [doc] with [edits]. 
@@ -97,8 +98,19 @@ val interpret_in_background : state -> (state * events)
 (** [interpret_in_background doc] same as [interpret_to_end] but computation 
     is done in background (with lower priority) *)
 
-val reset : state -> state * events 
-(** resets Rocq *)
+type reset_snapshot
+
+val prepare_reset : state ->
+  (reset_snapshot interruptible_result Sel.Promise.t * (unit -> unit)) option
+(** Prepare an asynchronous load-path refresh and provide its cancellation
+    function. Return [None] when the document has no load path to refresh. *)
+
+val finish_reset : reset_snapshot -> state -> (state * events) option
+(** Reset using the current editor buffer. Return [None] if printing options
+    changed while preparing the snapshot and it needs to be prepared again. *)
+
+val reset : state -> state * events
+(** Synchronous reset, also used for versions without document-level load paths. *)
 
 val interrupt_execution : state -> unit
 (** [interrupt_execution st] cancels any ongoing execution on [st] *)

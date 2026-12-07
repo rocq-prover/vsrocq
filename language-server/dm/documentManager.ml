@@ -36,6 +36,7 @@ type state = {
   uri : DocumentUri.t;
   init_vs : Vernacstate.t;
   opts : Coqargs.injection_command list;
+  refresh_initial_state : (unit -> Vernacstate.t) option;
   document : Document.document;
   document_state: document_state;
   folding_entries_cache : DocumentEntries.entries option ref;
@@ -310,21 +311,25 @@ let dirpath_of_top = Coqinit.dirpath_of_top
 [%%endif]
 
 [%%if rocq ="8.18" || rocq ="8.19"]
-let start_library ~doc_id uri ~opts init_vs =
-  ProverThread.run ~doc_id ~name:"start_library" (fun () ->
-    Vernacstate.unfreeze_full_state init_vs;
-    let top = dirpath_of_top (TopPhysical (DocumentUri.to_path uri)) in
-    Coqinit.start_library ~top opts;
-    Vernacstate.freeze_full_state ()) |> Result.fold ~ok:(fun x -> x) ~error:(fun x -> CErrors.user_err x)
+let start_library ~top opts = Coqinit.start_library ~top opts
 [%%else]
-let start_library ~doc_id uri ~opts init_vs =
-  ProverThread.run ~doc_id ~name:"start_library" (fun () ->
-    Vernacstate.unfreeze_full_state init_vs;
-    let top = dirpath_of_top (TopPhysical (DocumentUri.to_path uri)) in
-    let intern = Vernacinterp.fs_intern in
-    Coqinit.start_library ~intern ~top opts;
-    Vernacstate.freeze_full_state ()) |> Result.fold ~ok:(fun x -> x) ~error:(fun x -> CErrors.user_err x)
+let start_library ~top opts = Coqinit.start_library ~intern:Vernacinterp.fs_intern ~top opts
 [%%endif]
+
+(* Runs on the prover thread, including the optional load-path refresh. *)
+let initialize_library uri ~opts ~refresh_initial_state init_vs =
+  let vst = match refresh_initial_state with
+    | None -> init_vs
+    | Some refresh -> refresh ()
+  in
+  Vernacstate.unfreeze_full_state vst;
+  let top = dirpath_of_top (TopPhysical (DocumentUri.to_path uri)) in
+  start_library ~top opts;
+  Vernacstate.freeze_full_state ()
+
+let run_prover ~doc_id ~name f =
+  ProverThread.run ~doc_id ~name f
+  |> Result.fold ~ok:(fun x -> x) ~error:(fun x -> CErrors.user_err x)
 
 let local_feedback feedback_queue : event Sel.Event.t =
   Sel.On.queue_all ~name:"feedback" ~priority:PriorityManager.feedback feedback_queue
@@ -344,39 +349,75 @@ let init_feedback_pipe ~doc_id =
   let feedback_pipe = {doc_id;sel_feedback_queue;rocq_feeder;sel_cancellation_handle;} in
   feedback_pipe, feedback
 
-let init init_vs ~opts uri ~text =
+let init ?refresh_initial_state init_vs ~opts uri ~text =
   let doc_id = Utilities.fresh_doc_id () in
-  let init_vs = start_library ~doc_id uri ~opts init_vs in
+  let init_vs = run_prover ~doc_id ~name:"start_library" (fun () ->
+    initialize_library uri ~opts ~refresh_initial_state init_vs) in
   let document = Document.create_document ~doc_id init_vs.Vernacstate.synterp text in
   let feedback_pipe, feedback_event = init_feedback_pipe ~doc_id in
   let checking_state = CheckingManager.init init_vs ~feedback_pipe in
   let parsebegin_event = mk_parsing_begin_event () in
-  let state = { uri; opts; init_vs; document; document_state = Parsing; folding_entries_cache = ref None; feedback_pipe; pending_feedback = []; checking_state; printing = Protocol.PrintingOptions.empty; parsed_resolver = None; deferred_requests = [] } in
+  let state = { uri; opts; refresh_initial_state; init_vs; document; document_state = Parsing; folding_entries_cache = ref None; feedback_pipe; pending_feedback = []; checking_state; printing = Protocol.PrintingOptions.empty; parsed_resolver = None; deferred_requests = [] } in
   state, [parsebegin_event;feedback_event]
 
 (* The printing flags overridden by the user hold from the start of the
    document, as if set on the command line, so that the output of commands
    like Check follows them too. [init_vs] itself is kept free of them, so
    that resetting once they are reset checks the document as written. *)
-let with_printing_overrides ~doc_id ~printing init_vs =
+let with_printing_overrides ~printing init_vs =
   if Protocol.PrintingOptions.is_empty printing then init_vs
-  else
-    ProverThread.run ~doc_id ~name:"printing_overrides" (fun () ->
-      Vernacstate.unfreeze_full_state init_vs;
-      Protocol.PrintingOptions.apply printing;
-      Vernacstate.freeze_full_state ()) |> Result.fold ~ok:(fun x -> x) ~error:(fun x -> CErrors.user_err x)
+  else begin
+    Vernacstate.unfreeze_full_state init_vs;
+    Protocol.PrintingOptions.apply printing;
+    Vernacstate.freeze_full_state ()
+  end
 
-let reset { uri; opts; init_vs; document; checking_state; feedback_pipe; printing; parsed_resolver; deferred_requests } =
-  Utilities.feedback_pipe_cleanup feedback_pipe;
-  let text = RawDocument.text @@ Document.raw_document document in
-  let doc_id = Utilities.fresh_doc_id () in
-  let start_vs = with_printing_overrides ~doc_id ~printing init_vs in
+type reset_snapshot = {
+  reset_doc_id : document_id;
+  reset_init_vs : Vernacstate.t;
+  reset_start_vs : Vernacstate.t;
+  reset_printing : Protocol.PrintingOptions.t;
+}
+
+let reset_task doc_id { uri; opts; refresh_initial_state; init_vs; printing; _ } () =
+  let init_vs = match refresh_initial_state with
+    | None -> init_vs
+    | Some _ -> initialize_library uri ~opts ~refresh_initial_state init_vs
+  in
+  let start_vs = with_printing_overrides ~printing init_vs in
+  { reset_doc_id = doc_id; reset_init_vs = init_vs; reset_start_vs = start_vs;
+    reset_printing = printing }
+
+let reset_needs_prover st =
+  Option.has_some st.refresh_initial_state || not (Protocol.PrintingOptions.is_empty st.printing)
+
+let prepare_reset st =
+  Option.map (fun _ ->
+    let doc_id = Utilities.fresh_doc_id () in
+    ProverThread.eventually_run ~doc_id ~name:"reset" (reset_task doc_id st),
+    (fun () -> ProverThread.interrupt ~doc_id)) st.refresh_initial_state
+
+let install_reset snapshot st =
+  let { reset_doc_id = doc_id; reset_init_vs = init_vs; reset_start_vs = start_vs; _ } = snapshot in
+  let text = RawDocument.text (Document.raw_document st.document) in
   let document = Document.create_document ~doc_id start_vs.synterp text in
+  CheckingManager.cancel_execution st.checking_state;
+  Utilities.feedback_pipe_cleanup st.feedback_pipe;
   let feedback_pipe, feedback_event = init_feedback_pipe ~doc_id in
-  let checking_state = CheckingManager.reset checking_state start_vs ~feedback_pipe in
-  let state = { uri; opts; init_vs; document; checking_state; document_state = Parsing; folding_entries_cache = ref None; feedback_pipe; pending_feedback = []; printing; parsed_resolver; deferred_requests } in
-  let parsebegin_event = mk_parsing_begin_event () in
-  state, [parsebegin_event;feedback_event]
+  let checking_state = CheckingManager.reset st.checking_state start_vs ~feedback_pipe in
+  let st = { st with init_vs; document; checking_state; document_state = Parsing;
+    folding_entries_cache = ref None; feedback_pipe; pending_feedback = [] } in
+  st, [mk_parsing_begin_event (); feedback_event]
+
+let finish_reset snapshot st =
+  if snapshot.reset_printing <> st.printing then None
+  else Some (install_reset snapshot st)
+
+let reset st =
+  let doc_id = Utilities.fresh_doc_id () in
+  let task = reset_task doc_id st in
+  let snapshot = if reset_needs_prover st then run_prover ~doc_id ~name:"reset" task else task () in
+  install_reset snapshot st
 
 let apply_text_edits state = function
   | [] -> state, []
