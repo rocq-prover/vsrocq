@@ -29,6 +29,9 @@ type executable_sentence = {
   classif : Vernacextend.vernac_classification;
   synterp : Vernacstate.Synterp.t;
   error_recovery : error_recovery_strategy;
+  qed_opener : sentence_id option;
+  (* For the terminator (Qed, Defined) of a proof without side effects, the
+     proof opener: the proof is declared in its state, as by the STM *)
 }
 
 type task =
@@ -169,12 +172,14 @@ let proof_opener_guarantees_opacity = function
   | Vernacextend.GuaranteesOpacity, _ -> true
   | Vernacextend.Doesn'tGuaranteeOpacity, _ -> false
 
+let has_side_effect { classif } =
+  let open Vernacextend in
+  match classif with
+  | VtStartProof _ | VtSideff _ | VtQed _ | VtProofMode _ | VtMeta -> true
+  | VtProofStep _ | VtQuery -> false
+
 let is_opaque_flat_proof terminator section_depth block =
   let open Vernacextend in
-  let has_side_effect { classif } = match classif with
-    | VtStartProof _ | VtSideff _ | VtQed _ | VtProofMode _ | VtMeta -> true
-    | VtProofStep _ | VtQuery -> false
-  in
   if List.exists has_side_effect block.proof_sentences
     || not (proof_opener_guarantees_opacity block.opener_type) then None
   else match terminator with
@@ -186,7 +191,7 @@ let is_opaque_flat_proof terminator section_depth block =
 
 let push_state id ast raw_ast synterp classif st =
   let open Vernacextend in
-  let ex_sentence = { id; ast; raw_ast; classif; synterp; error_recovery = RSkip } in
+  let ex_sentence = { id; ast; raw_ast; classif; synterp; error_recovery = RSkip; qed_opener = None } in
   match classif with
   | VtStartProof opener_type ->
     base_id st, open_proof_block ex_sentence opener_type st, Exec ex_sentence
@@ -196,6 +201,10 @@ let push_state id ast raw_ast synterp classif st =
     | [] -> (* can happen on ill-formed documents *)
       base_id st, push_ex_sentence ex_sentence st, Exec ex_sentence
     | block :: pop ->
+      (* A proof without side effects is declared in the state of its opener *)
+      let ex_sentence =
+        if List.exists has_side_effect block.proof_sentences then ex_sentence
+        else { ex_sentence with qed_opener = Some block.opener_id } in
       (* TODO do not delegate if command with side effect inside the proof or nested lemmas *)
       match is_opaque_flat_proof terminator_type st.section_depth block with
       | Some proof_using ->
