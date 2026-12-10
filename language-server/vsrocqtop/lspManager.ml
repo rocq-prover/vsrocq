@@ -191,13 +191,31 @@ let send_configuration_request () =
   let req = Lsp.Server_request.(to_jsonrpc_request (WorkspaceConfiguration { items }) ~id) in
   Send (Request req)
 
+let string_of_decoding_error exn json =
+  let msg = match exn with Stdlib.Failure msg -> msg | exn -> Printexc.to_string exn in
+  Printf.sprintf "%s in %s" msg (Yojson.Safe.to_string json)
+
+let decode_settings json =
+  match Settings.t_of_yojson json with
+  | settings -> Ok settings
+  | exception Ppx_yojson_conv_lib.Yojson_conv.Of_yojson_error (exn, json) ->
+    Error (string_of_decoding_error exn json)
+  | exception Yojson.Json_error msg -> Error msg
+
 let do_initialize params =
   let Lsp.Types.InitializeParams.{ initializationOptions } = params in
-  begin match initializationOptions with
-  | None -> log.info (fun () -> "client sent no initialization options, using default settings")
-  | Some initializationOptions ->
-    do_configuration @@ Settings.t_of_yojson initializationOptions;
-  end;
+  let configured =
+    match initializationOptions with
+    | None -> log.info (fun () -> "client sent no initialization options, using default settings"); Ok ()
+    | Some initializationOptions ->
+      Result.map do_configuration (decode_settings initializationOptions)
+  in
+  match configured with
+  | Error msg ->
+    let message = "Invalid initialization options: " ^ msg in
+    log.error (fun () -> message);
+    Error { code = Some Jsonrpc.Response.Error.Code.InvalidParams; message }, []
+  | Ok () ->
   let textDocumentSync = `TextDocumentSyncKind TextDocumentSyncKind.Incremental in
   let completionProvider = CompletionOptions.create ~resolveProvider:false () in
   let documentSymbolProvider = `DocumentSymbolOptions (DocumentSymbolOptions.create ~workDoneProgress:true ()) in
@@ -619,11 +637,17 @@ let rocqtopResetPrintingOptions params =
 
 let workspaceDidChangeConfiguration params =
   let Lsp.Types.DidChangeConfigurationParams.{ settings } = params in
-  let settings = Settings.t_of_yojson settings in
-  do_configuration settings;
-  match settings.proof.mode with
-  | Continuous -> run_documents ()
-  | Manual -> reset_observe_ids (); ([] : events)
+  match decode_settings settings with
+  | Error msg ->
+    let message = "Invalid configuration, keeping the previous one: " ^ msg in
+    log.error (fun () -> message);
+    send_error_notification message;
+    []
+  | Ok settings ->
+    do_configuration settings;
+    match settings.proof.mode with
+    | Continuous -> run_documents ()
+    | Manual -> reset_observe_ids (); ([] : events)
 
 let handle_interrupt params =
   let Notification.Client.InterruptParams.{ textDocument } = params in
@@ -680,7 +704,19 @@ let output_success : type a. Jsonrpc.Request.t -> a Request.Client.t -> a -> uni
 
 let dispatch_decoded_and_respond : type a. Jsonrpc.Request.t -> a Request.Client.t -> events =
   fun request typed_request ->
-  let response, events = dispatch_request typed_request in
+  (* Never leave a request unanswered: the client would wait forever *)
+  let response, events =
+    try dispatch_request typed_request
+    with
+    | Ppx_yojson_conv_lib.Yojson_conv.Of_yojson_error (exn, json) ->
+      let message = "Invalid parameters: " ^ string_of_decoding_error exn json in
+      log.error (fun () -> Printf.sprintf "%s (request %s)" message request.method_);
+      Error { code = Some Jsonrpc.Response.Error.Code.InvalidParams; message }, []
+    | exn when CErrors.noncritical exn ->
+      let message = "Internal error: " ^ Printexc.to_string exn in
+      log.error (fun () -> Printf.sprintf "%s (request %s)" message request.method_);
+      Error { code = Some Jsonrpc.Response.Error.Code.InternalError; message }, []
+  in
   begin match response with
   | Error {code; message} ->
     let code = Option.default Jsonrpc.Response.Error.Code.RequestFailed code in

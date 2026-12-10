@@ -14,6 +14,11 @@
 
 open Ppx_yojson_conv_lib.Yojson_conv.Primitives
 
+(* Decoding errors are reported as Of_yojson_error, so that the server can
+   reply to the client with the offending piece of JSON *)
+let invalid_value expected json =
+  Ppx_yojson_conv_lib.Yojson_conv.of_yojson_error ("invalid value, expected " ^ expected) json
+
 module DelegationMode = struct
 
 type t = 
@@ -30,7 +35,7 @@ let t_of_yojson = function
 | `String "None" -> None
 | `String "Skip" -> Skip
 | `String "Delegate" -> Delegate
-| _ -> Yojson.json_error "invalid value"
+| json -> invalid_value "\"None\", \"Skip\" or \"Delegate\"" json
 
 end
 
@@ -48,7 +53,7 @@ module Mode = struct
   let t_of_yojson = function
   | `Int 0 -> Manual
   | `Int 1 -> Continuous
-  | _ -> Yojson.json_error @@ "invalid value "
+  | json -> invalid_value "0 (Manual) or 1 (Continuous)" json
 
 end
 
@@ -65,7 +70,7 @@ module PointInterpretationMode = struct
   let t_of_yojson = function
   | `Int 0 -> Cursor
   | `Int 1 -> NextCommand
-  | _ -> Yojson.json_error @@ "invalid value "
+  | json -> invalid_value "0 (Cursor) or 1 (NextCommand)" json
 end
 
 module Memory = struct
@@ -116,7 +121,7 @@ module Goals = struct
       | `String "on" -> On
       | `String "off" -> Off
       | `String "removed" -> Removed
-      | _ -> Yojson.json_error "invalid value "
+      | json -> invalid_value "\"on\", \"off\" or \"removed\"" json
 
       let yojson_of_t = function
       | On -> `String "on"
@@ -138,7 +143,7 @@ module Goals = struct
     let t_of_yojson = function
     | `String "String" -> String
     | `String "Pp" -> Pp
-    | _ -> Yojson.json_error "invalid value"
+    | json -> invalid_value "\"String\" or \"Pp\"" json
 
     let yojson_of_t = function
     | String -> `String "String"
@@ -169,7 +174,7 @@ module Completion = struct
     let t_of_yojson = function
     | `Int 0 -> SplitTypeIntersection
     | `Int 1 -> StructuredSplitUnification
-    | _ -> Yojson.json_error @@ "invalid value "
+    | json -> invalid_value "0 (SplitTypeIntersection) or 1 (StructuredSplitUnification)" json
   
   end
 
