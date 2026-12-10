@@ -235,3 +235,28 @@ type t = {
 
 (** The settings used when the client sends none *)
 let default = t_of_yojson (`Assoc [])
+
+(* Settings that the VsRocq client for VSCode sends along with the ones above
+   (it sends its whole configuration section) but that only the client uses *)
+let client_only_fields = [
+  "path"; "args";
+  "goals.auto"; "goals.display"; "goals.maxDepth";
+  "proof.cursor"; "proof.display-buttons";
+]
+
+(** The fields of [json] (as dotted paths) that the server does not know,
+    except [client_only_fields]. [settings] must be the result of decoding
+    [json]. Typically a typo, or a client sending settings for a newer server *)
+let unknown_fields json settings =
+  let rec unknown prefix input known =
+    match input, known with
+    | `Assoc fields, `Assoc known_fields ->
+      List.concat_map (fun (key, value) ->
+        let path = prefix ^ key in
+        match List.assoc_opt key known_fields with
+        | None -> [path]
+        | Some known -> unknown (path ^ ".") value known) fields
+    | _ -> []
+  in
+  unknown "" json (yojson_of_t settings)
+  |> List.filter (fun path -> not (List.mem path client_only_fields))

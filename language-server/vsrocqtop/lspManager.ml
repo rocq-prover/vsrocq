@@ -202,20 +202,42 @@ let decode_settings json =
     Error (string_of_decoding_error exn json)
   | exception Yojson.Json_error msg -> Error msg
 
+(* Unknown settings are ignored, but likely a typo: we warn the user, once
+   per set of unknown settings since clients may send them on every change *)
+let reported_unknown_settings = ref []
+
+let warn_on_unknown_settings json settings : events =
+  match Settings.unknown_fields json settings with
+  | [] -> reported_unknown_settings := []; []
+  | unknown ->
+    let message = "Ignoring unknown settings: " ^ String.concat ", " unknown in
+    log.info (fun () -> "warning: " ^ message);
+    if unknown = !reported_unknown_settings then []
+    else begin
+      reported_unknown_settings := unknown;
+      let params = ShowMessageParams.{ type_ = MessageType.Warning; message } in
+      let notification = Lsp.Server_notification.(to_jsonrpc (ShowMessage params)) in
+      [Sel.now @@ LspManagerEvent (Send (Notification notification))]
+    end
+
+let configure json =
+  Result.map (fun settings ->
+    do_configuration settings;
+    settings, warn_on_unknown_settings json settings) (decode_settings json)
+
 let do_initialize params =
   let Lsp.Types.InitializeParams.{ initializationOptions } = params in
   let configured =
     match initializationOptions with
-    | None -> log.info (fun () -> "client sent no initialization options, using default settings"); Ok ()
-    | Some initializationOptions ->
-      Result.map do_configuration (decode_settings initializationOptions)
+    | None -> log.info (fun () -> "client sent no initialization options, using default settings"); Ok []
+    | Some initializationOptions -> Result.map snd (configure initializationOptions)
   in
   match configured with
   | Error msg ->
     let message = "Invalid initialization options: " ^ msg in
     log.error (fun () -> message);
     Error { code = Some Jsonrpc.Response.Error.Code.InvalidParams; message }, []
-  | Ok () ->
+  | Ok warnings ->
   let textDocumentSync = `TextDocumentSyncKind TextDocumentSyncKind.Incremental in
   let completionProvider = CompletionOptions.create ~resolveProvider:false () in
   let documentSymbolProvider = `DocumentSymbolOptions (DocumentSymbolOptions.create ~workDoneProgress:true ()) in
@@ -248,7 +270,7 @@ let do_initialize params =
   } in
   log.info (fun () -> "---------------- initialized --------------");
   let debug_events = Dm.Log.lsp_initialization_done () |> inject_debug_events in
-  Ok initialize_result, debug_events@[Sel.now @@ LspManagerEvent (send_configuration_request ())]
+  Ok initialize_result, debug_events@warnings@[Sel.now @@ LspManagerEvent (send_configuration_request ())]
 
 let do_shutdown () = Ok(()), []
 
@@ -637,14 +659,14 @@ let rocqtopResetPrintingOptions params =
 
 let workspaceDidChangeConfiguration params =
   let Lsp.Types.DidChangeConfigurationParams.{ settings } = params in
-  match decode_settings settings with
+  match configure settings with
   | Error msg ->
     let message = "Invalid configuration, keeping the previous one: " ^ msg in
     log.error (fun () -> message);
     send_error_notification message;
     []
-  | Ok settings ->
-    do_configuration settings;
+  | Ok (settings, warnings) ->
+    warnings @
     match settings.proof.mode with
     | Continuous -> run_documents ()
     | Manual -> reset_observe_ids (); ([] : events)

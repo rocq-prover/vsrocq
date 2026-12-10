@@ -59,3 +59,30 @@ let%test "settings: ill-typed values are still rejected" =
   fails_to_decode {|{"proof":{"mode":"x"}}|}
   && fails_to_decode {|{"proof":{"delegation":"Sometimes"}}|}
   && fails_to_decode {|{"memory":{"limit":"lots"}}|}
+
+let unknown s =
+  let json = Yojson.Safe.from_string s in
+  Settings.unknown_fields json (Settings.t_of_yojson json)
+
+let%test "settings: unknown fields are reported with their path" =
+  Stdlib.(unknown {|{"foo":1,"proof":{"mod":1,"mode":1},"goals":{"messages":{"ful":true}}}|}
+          = ["foo"; "proof.mod"; "goals.messages.ful"])
+
+let%test "settings: settings wrapped in their section name are reported" =
+  Stdlib.(unknown {|{"vsrocq":{"proof":{"mode":1}}}|} = ["vsrocq"])
+
+let%test "settings: known settings are not reported" =
+  Stdlib.(unknown {|{}|} = [] && unknown {|{"proof":{"workers":null},"goals":{"ppmode":"String"}}|} = [])
+
+(* What the VsRocq client for VSCode sends, see client/package.json *)
+let%test "settings: the VSCode client's own settings are not reported" =
+  Stdlib.(unknown {|{
+    "path": "", "args": [ "-bt" ],
+    "memory": { "limit": 4 },
+    "interrupt": { "preempt": false },
+    "goals": { "auto": true, "display": "List", "ppmode": "Pp",
+               "messages": { "full": true }, "maxDepth": 170000 },
+    "proof": { "mode": 0, "pointInterpretationMode": 0, "cursor": { "sticky": true },
+               "delegation": "None", "workers": 1, "block": true, "display-buttons": true },
+    "completion": { "enable": false, "unificationLimit": 100, "algorithm": 1 },
+    "diagnostics": { "full": false } }|} = [])

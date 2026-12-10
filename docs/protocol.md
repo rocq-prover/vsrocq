@@ -54,7 +54,7 @@ The server answers any request not listed here with a `RequestFailed` error and 
 | `textDocument/publishDiagnostics` | ✅ | See [Settings for diagnostics](#settings-for-diagnostics). |
 | `workspace/didChangeConfiguration` | ✅ | See [Configuration](#configuration). |
 | `workspace/configuration` | ⚠️ | Sent after `initialize`, but the server discards the client's reply. Settings only take effect through `initializationOptions` and `workspace/didChangeConfiguration`. |
-| `window/showMessage` | ✅ | Errors only, for instance when opening a document fails. |
+| `window/showMessage` | ✅ | Errors, for instance when opening a document fails, and warnings about unknown settings, see [Configuration](#configuration). |
 | `$/cancelRequest`, `$/setTrace`, `$/logTrace`, `$/progress` | ❌ | |
 | `completionItem/resolve` | ❌ | |
 | `textDocument/willSave`, `willSaveWaitUntil`, `didSave` | ❌ | |
@@ -574,6 +574,10 @@ Both carry a `Configuration` object, described below.
 **Every field is optional**: a missing field (or a missing object) takes the default value shown
 in the comments, which is also what the server uses when the client sends no `initializationOptions`
 at all. Unknown fields are ignored, so a client may send settings meant for a newer server.
+Since an unknown field is often a typo, the server reports them with a `window/showMessage`
+warning, e.g. `Ignoring unknown settings: proof.mod` (once, until the set of unknown fields changes).
+The settings used only by the VSCode client (`path`, `args`, `goals.auto`, `goals.display`,
+`goals.maxDepth`, `proof.cursor`, `proof.display-buttons`) are not reported.
 
 A field with an ill-typed value is an error:
 - `initialize` gets an `InvalidParams` (-32602) error response naming the offending value;
