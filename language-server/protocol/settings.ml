@@ -12,6 +12,17 @@
 (*                                                                        *)
 (**************************************************************************)
 
+(* Backward compatibility with clients.
+
+   Clients other than VsRocq for VSCode (e.g. Emacs, NeoVim) pass these
+   settings as initializationOptions, and may lag behind the server. Hence:
+   - every field MUST have a [@default], so that clients can omit it
+     (each module's [default] is obtained by decoding [{}], so a missing
+     [@default] makes the server fail at startup);
+   - every record MUST be [@@yojson.allow_extra_fields], so that an older
+     server accepts settings it does not know about yet;
+   - never rename a field or change its type: add a new one instead. *)
+
 open Ppx_yojson_conv_lib.Yojson_conv.Primitives
 
 (* Decoding errors are reported as Of_yojson_error, so that the server can
@@ -76,28 +87,34 @@ end
 module Memory = struct
 
   type t = {
-    limit: int;
-  } [@@deriving yojson]
+    limit: int [@default 4]; (** in GB *)
+  } [@@deriving yojson] [@@yojson.allow_extra_fields]
+
+  let default = t_of_yojson (`Assoc [])
 
 end
 
 module Interrupt = struct
 
   type t = {
-    preempt: bool;
-  } [@@deriving yojson]
+    preempt: bool [@default false];
+  } [@@deriving yojson] [@@yojson.allow_extra_fields]
+
+  let default = t_of_yojson (`Assoc [])
 
 end
 
 module Proof = struct
 
   type t = {
-    delegation: DelegationMode.t;
-    workers: int option;
-    mode: Mode.t;
-    block: bool;
-    pointInterpretationMode: PointInterpretationMode.t
+    delegation: DelegationMode.t [@default DelegationMode.None];
+    workers: int option [@default None];
+    mode: Mode.t [@default Mode.Manual];
+    block: bool [@default true];
+    pointInterpretationMode: PointInterpretationMode.t [@default PointInterpretationMode.Cursor];
   } [@@deriving yojson] [@@yojson.allow_extra_fields]
+
+  let default = t_of_yojson (`Assoc [])
 
 end
 
@@ -106,8 +123,10 @@ module Goals = struct
   module Messages = struct
 
     type t = {
-      full : bool;
-    } [@@deriving yojson]
+      full : bool [@default false];
+    } [@@deriving yojson] [@@yojson.allow_extra_fields]
+
+    let default = t_of_yojson (`Assoc [])
 
   end
 
@@ -131,8 +150,10 @@ module Goals = struct
     end
 
     type t = {
-      mode: Mode.t;
+      mode: Mode.t [@default Mode.Off];
     } [@@deriving yojson] [@@yojson.allow_extra_fields]
+
+    let default = t_of_yojson (`Assoc [])
 
   end
 
@@ -152,10 +173,12 @@ module Goals = struct
   end
 
   type t = {
-    diff: Diff.t [@default { mode = Diff.Mode.Off }];
-    messages: Messages.t;
+    diff: Diff.t [@default Diff.default];
+    messages: Messages.t [@default Messages.default];
     ppmode: PrettyPrint.t option [@yojson.option];
   } [@@deriving yojson] [@@yojson.allow_extra_fields]
+
+  let default = t_of_yojson (`Assoc [])
 
 end
 
@@ -179,12 +202,14 @@ module Completion = struct
   end
 
   type t = {
-    enable: bool;
-    algorithm: RankingAlgoritm.t;
-    unificationLimit: int;
+    enable: bool [@default false];
+    algorithm: RankingAlgoritm.t [@default RankingAlgoritm.StructuredSplitUnification];
+    unificationLimit: int [@default 100];
     atomicFactor: float [@default 5.]; (** Controls how highly specific types are prioritised over generics *)
     sizeFactor: float [@default 5.]; (** Controls how highly small types are prioritised over larger ones *)
   } [@@deriving yojson] [@@yojson.allow_extra_fields]
+
+  let default = t_of_yojson (`Assoc [])
 
 end
 
@@ -192,16 +217,21 @@ module Diagnostics = struct
 
   type t = {
     enable: bool [@default true]; (** Sets whether diagnostics like errors and highlighting are sent to the client at all. *)
-    full: bool;
-  } [@@deriving yojson]
+    full: bool [@default false];
+  } [@@deriving yojson] [@@yojson.allow_extra_fields]
+
+  let default = t_of_yojson (`Assoc [])
 
 end
 
 type t = {
-  proof: Proof.t;
-  goals: Goals.t;
-  completion: Completion.t;
-  diagnostics: Diagnostics.t;
-  memory: Memory.t;
-  interrupt: Interrupt.t [@default { preempt = false }];
+  proof: Proof.t [@default Proof.default];
+  goals: Goals.t [@default Goals.default];
+  completion: Completion.t [@default Completion.default];
+  diagnostics: Diagnostics.t [@default Diagnostics.default];
+  memory: Memory.t [@default Memory.default];
+  interrupt: Interrupt.t [@default Interrupt.default];
 } [@@deriving yojson] [@@yojson.allow_extra_fields]
+
+(** The settings used when the client sends none *)
+let default = t_of_yojson (`Assoc [])

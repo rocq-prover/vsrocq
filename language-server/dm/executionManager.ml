@@ -46,14 +46,8 @@ type options = {
 
 let default_options = {
   delegation_mode = CheckProofsInMaster;
-  completion_options = {
-    enable = false;
-    algorithm = StructuredSplitUnification;
-    unificationLimit = 100;
-    atomicFactor = 5.;
-    sizeFactor = 5.
-  };
-  enableDiagnostics = true;
+  completion_options = Settings.default.completion;
+  enableDiagnostics = Settings.default.diagnostics.enable;
 }
 
 

@@ -81,6 +81,7 @@ The server answers any request not listed here with a `RequestFailed` error and 
 In its response to `initialize`, the server reports its own version in
 `serverInfo`, and the Rocq and OCaml versions it was built against in
 `capabilities.experimental`.
+The `initializationOptions` of the request carry the server settings, see [Configuration](#configuration).
 
 ```typescript
 interface ServerInfo {
@@ -566,8 +567,21 @@ interface DebugMessageNotification {
 
 ## Configuration
 
-We handle the `workspace/configuration` and `workspace/didChangeConfiguration` notifications.
-The settings that get sent to the server are as follows:
+The server reads its settings from the `initializationOptions` of the `initialize` request,
+and from the `settings` of `workspace/didChangeConfiguration` notifications.
+Both carry a `Configuration` object, described below.
+
+**Every field is optional**: a missing field (or a missing object) takes the default value shown
+in the comments, which is also what the server uses when the client sends no `initializationOptions`
+at all. Unknown fields are ignored, so a client may send settings meant for a newer server.
+
+A field with an ill-typed value is an error:
+- `initialize` gets an `InvalidParams` (-32602) error response naming the offending value;
+- a `workspace/didChangeConfiguration` is ignored (the previous settings are kept)
+  and the server sends a `window/showMessage` error.
+
+`workspace/didChangeConfiguration` replaces all the settings: the fields it omits go back to
+their defaults, they do not keep their previous value.
 
 ### Settings for checking proofs
 
@@ -590,14 +604,26 @@ enum PointInterpretationMode {
 }
 
 interface Proof {
-    //Delegation mode
-    delegate: DelegationMode
-    //Number of workers if relevant
-    workers: int
-    //Proof checking mode
-    mode: Mode
-    //Where prover/interpretToPoint stops checking
-    pointInterpretationMode: PointInterpretationMode
+    //Delegation mode, default "None"
+    delegation?: DelegationMode
+    //Number of workers if relevant, default 1
+    workers?: int | null
+    //Proof checking mode, default 0 (Manual)
+    mode?: Mode
+    //Stop checking at the first error, default true
+    block?: bool
+    //Where prover/interpretToPoint stops checking, default 0 (Cursor)
+    pointInterpretationMode?: PointInterpretationMode
+}
+
+interface Interrupt {
+    //Hovering and other queries preempt checking tasks, default false
+    preempt?: bool
+}
+
+interface Memory {
+    //Memory limit in GB before discarding the state of closed documents, default 4
+    limit?: int
 }
 ```
 
@@ -606,10 +632,11 @@ interface Proof {
 ```typescript
 // Ignored by the server
 interface Messages {
-    full: bool;
+    //default false
+    full?: bool;
 }
 
-//diff mode
+//diff mode, currently ignored by the server
 enum DiffMode {
     On: "on",
     Off: "off",
@@ -617,7 +644,8 @@ enum DiffMode {
 }
 
 interface Diff {
-    mode: DiffMode
+    //default "off"
+    mode?: DiffMode
 }
 
 //Format of the goals in prover/proofView
@@ -628,9 +656,10 @@ enum PpMode {
 
 //Config settings pertaining to prover/proofView
 interface Goals {
-    diff: Diff
-    messages: Messages
-    ppmode: PpMode
+    diff?: Diff
+    messages?: Messages
+    //default "Pp"
+    ppmode?: PpMode
 }
 ```
 
@@ -642,10 +671,16 @@ enum RankingAlgorithm {
 }
 
 interface Completion {
-    enable: bool
-    algorithm: RankingAlgorithm
-    unificationLimit: float
-    sizeFactor: float
+    //default false
+    enable?: bool
+    //default 1 (StructuredSplitUnification)
+    algorithm?: RankingAlgorithm
+    //default 100
+    unificationLimit?: int
+    //default 5.0
+    atomicFactor?: float
+    //default 5.0
+    sizeFactor?: float
 }
 ```
 
@@ -653,8 +688,10 @@ interface Completion {
 
 ```typescript
 interface Diagnostics {
-    enable: bool
-    full: bool
+    //Send diagnostics and highlights at all, default true
+    enable?: bool
+    //Also send Information diagnostics, default false
+    full?: bool
 }
 ```
 
@@ -662,12 +699,15 @@ interface Diagnostics {
 
 ```typescript
 interface Configuration {
-    proof: Proof
-    goals: Goals
-    completion: Completion
-    diagnostics: Diagnostics
+    proof?: Proof
+    goals?: Goals
+    completion?: Completion
+    diagnostics?: Diagnostics
+    memory?: Memory
+    interrupt?: Interrupt
 }
 ```
+
 ## External Extension API
 
 This section only applies to the VS Code extension, not to the language server.

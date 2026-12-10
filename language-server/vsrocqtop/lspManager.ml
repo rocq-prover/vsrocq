@@ -39,10 +39,10 @@ type tab = { st : Dm.DocumentManager.state; visible : bool }
 
 let states : (string, tab) Hashtbl.t = Hashtbl.create 39
 
-let max_memory_usage  = ref 4000000000
+let max_memory_usage  = ref (Settings.default.memory.limit * 1000000000)
 
-let full_diagnostics = ref false
-let full_messages = ref false
+let full_diagnostics = ref Settings.default.diagnostics.full
+let full_messages = ref Settings.default.goals.messages.full
 
 
 let log = Dm.Log.mk_log "lspManager"
@@ -161,7 +161,7 @@ let do_configuration settings =
     match settings.proof.delegation with
     | None     -> CheckProofsInMaster
     | Skip     -> SkipProofs
-    | Delegate -> DelegateProofsToWorkers { number_of_workers = Option.get settings.proof.workers }
+    | Delegate -> DelegateProofsToWorkers { number_of_workers = Option.default 1 settings.proof.workers }
   in
   Dm.ExecutionManager.set_options {
     delegation_mode;
