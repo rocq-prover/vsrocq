@@ -17,5 +17,5 @@ val prefer_source : string -> string
 
 (** Parser details exposed only for focused unit tests. *)
 module Internal : sig
-  val source_of_rules : file:string -> Yojson.Safe.t -> string option
+  val source_of_rules : file:string -> Sexplib.Sexp.t list -> string option
 end
