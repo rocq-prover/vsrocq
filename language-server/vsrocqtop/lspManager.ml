@@ -39,10 +39,10 @@ type tab = { st : Dm.DocumentManager.state; visible : bool }
 
 let states : (string, tab) Hashtbl.t = Hashtbl.create 39
 
-let max_memory_usage  = ref 4000000000
+let max_memory_usage  = ref (Settings.default.memory.limit * 1000000000)
 
-let full_diagnostics = ref false
-let full_messages = ref false
+let full_diagnostics = ref Settings.default.diagnostics.full
+let full_messages = ref Settings.default.goals.messages.full
 
 
 let log = Dm.Log.mk_log "lspManager"
@@ -161,7 +161,7 @@ let do_configuration settings =
     match settings.proof.delegation with
     | None     -> CheckProofsInMaster
     | Skip     -> SkipProofs
-    | Delegate -> DelegateProofsToWorkers { number_of_workers = Option.get settings.proof.workers }
+    | Delegate -> DelegateProofsToWorkers { number_of_workers = Option.default 1 settings.proof.workers }
   in
   Dm.ExecutionManager.set_options {
     delegation_mode;
@@ -191,13 +191,53 @@ let send_configuration_request () =
   let req = Lsp.Server_request.(to_jsonrpc_request (WorkspaceConfiguration { items }) ~id) in
   Send (Request req)
 
+let string_of_decoding_error exn json =
+  let msg = match exn with Stdlib.Failure msg -> msg | exn -> Printexc.to_string exn in
+  Printf.sprintf "%s in %s" msg (Yojson.Safe.to_string json)
+
+let decode_settings json =
+  match Settings.t_of_yojson json with
+  | settings -> Ok settings
+  | exception Ppx_yojson_conv_lib.Yojson_conv.Of_yojson_error (exn, json) ->
+    Error (string_of_decoding_error exn json)
+  | exception Yojson.Json_error msg -> Error msg
+
+(* Unknown settings are ignored, but likely a typo: we warn the user, once
+   per set of unknown settings since clients may send them on every change *)
+let reported_unknown_settings = ref []
+
+let warn_on_unknown_settings json settings : events =
+  match Settings.unknown_fields json settings with
+  | [] -> reported_unknown_settings := []; []
+  | unknown ->
+    let message = "Ignoring unknown settings: " ^ String.concat ", " unknown in
+    log.info (fun () -> "warning: " ^ message);
+    if unknown = !reported_unknown_settings then []
+    else begin
+      reported_unknown_settings := unknown;
+      let params = ShowMessageParams.{ type_ = MessageType.Warning; message } in
+      let notification = Lsp.Server_notification.(to_jsonrpc (ShowMessage params)) in
+      [Sel.now @@ LspManagerEvent (Send (Notification notification))]
+    end
+
+let configure json =
+  Result.map (fun settings ->
+    do_configuration settings;
+    settings, warn_on_unknown_settings json settings) (decode_settings json)
+
 let do_initialize params =
   let Lsp.Types.InitializeParams.{ initializationOptions } = params in
-  begin match initializationOptions with
-  | None -> log.info (fun () -> "client sent no initialization options, using default settings")
-  | Some initializationOptions ->
-    do_configuration @@ Settings.t_of_yojson initializationOptions;
-  end;
+  let configured =
+    match initializationOptions with
+    | None -> log.info (fun () -> "client sent no initialization options, using default settings"); Ok []
+    | Some initializationOptions -> Result.map snd (configure initializationOptions)
+  in
+  match configured with
+  | Error msg ->
+    let message = "Invalid initialization options: " ^ msg in
+    log.error (fun () -> message);
+    Error { code = Some Jsonrpc.Response.Error.Code.InvalidParams; message }, []
+  | Ok warnings ->
   let textDocumentSync = `TextDocumentSyncKind TextDocumentSyncKind.Incremental in
   let completionProvider = CompletionOptions.create ~resolveProvider:false () in
   let documentSymbolProvider = `DocumentSymbolOptions (DocumentSymbolOptions.create ~workDoneProgress:true ()) in
@@ -230,7 +270,7 @@ let do_initialize params =
   } in
   log.info (fun () -> "---------------- initialized --------------");
   let debug_events = Dm.Log.lsp_initialization_done () |> inject_debug_events in
-  Ok initialize_result, debug_events@[Sel.now @@ LspManagerEvent (send_configuration_request ())]
+  Ok initialize_result, debug_events@warnings@[Sel.now @@ LspManagerEvent (send_configuration_request ())]
 
 let do_shutdown () = Ok(()), []
 
@@ -619,11 +659,17 @@ let rocqtopResetPrintingOptions params =
 
 let workspaceDidChangeConfiguration params =
   let Lsp.Types.DidChangeConfigurationParams.{ settings } = params in
-  let settings = Settings.t_of_yojson settings in
-  do_configuration settings;
-  match settings.proof.mode with
-  | Continuous -> run_documents ()
-  | Manual -> reset_observe_ids (); ([] : events)
+  match configure settings with
+  | Error msg ->
+    let message = "Invalid configuration, keeping the previous one: " ^ msg in
+    log.error (fun () -> message);
+    send_error_notification message;
+    []
+  | Ok (settings, warnings) ->
+    warnings @
+    match settings.proof.mode with
+    | Continuous -> run_documents ()
+    | Manual -> reset_observe_ids (); ([] : events)
 
 let handle_interrupt params =
   let Notification.Client.InterruptParams.{ textDocument } = params in
@@ -680,7 +726,19 @@ let output_success : type a. Jsonrpc.Request.t -> a Request.Client.t -> a -> uni
 
 let dispatch_decoded_and_respond : type a. Jsonrpc.Request.t -> a Request.Client.t -> events =
   fun request typed_request ->
-  let response, events = dispatch_request typed_request in
+  (* Never leave a request unanswered: the client would wait forever *)
+  let response, events =
+    try dispatch_request typed_request
+    with
+    | Ppx_yojson_conv_lib.Yojson_conv.Of_yojson_error (exn, json) ->
+      let message = "Invalid parameters: " ^ string_of_decoding_error exn json in
+      log.error (fun () -> Printf.sprintf "%s (request %s)" message request.method_);
+      Error { code = Some Jsonrpc.Response.Error.Code.InvalidParams; message }, []
+    | exn when CErrors.noncritical exn ->
+      let message = "Internal error: " ^ Printexc.to_string exn in
+      log.error (fun () -> Printf.sprintf "%s (request %s)" message request.method_);
+      Error { code = Some Jsonrpc.Response.Error.Code.InternalError; message }, []
+  in
   begin match response with
   | Error {code; message} ->
     let code = Option.default Jsonrpc.Response.Error.Code.RequestFailed code in
