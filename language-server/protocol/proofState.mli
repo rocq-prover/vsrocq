@@ -23,6 +23,11 @@ type t [@@deriving yojson]
 
 val get_proof : ?printing:PrintingOptions.t -> previous:Vernacstate.t option -> Goals.Diff.Mode.t -> Vernacstate.t -> t option
 
+(** A proof state made of goals that do not come from a proof, given by
+    their id, name, hypotheses and conclusion: e.g. the holes of a definition,
+    reported by a plugin in messages (see [CheckingManager.MessageGoals]). *)
+val of_goals : (int * string option * Pp.t list * Pp.t) list -> t
+
 val mk_proof_statement : string -> Lsp.Types.Range.t -> proof_statement
 val mk_proof_step : string -> Lsp.Types.Range.t -> Printing.pp option -> proof_step
 val mk_proof_block : proof_statement -> proof_step list -> Lsp.Types.Range.t -> string option -> bool -> proof_block
