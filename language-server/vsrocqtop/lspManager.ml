@@ -60,7 +60,7 @@ let create_server_info = ServerInfo.create
 
 let server_info = create_server_info
   ~name:"vsrocq-language-server"
-  ~version:"2.5.1"
+  ~version:"2.6.0"
   ()
 
 type lsp_event =
@@ -783,7 +783,7 @@ let resume_deferred_requests path =
       let requests, st = Dm.DocumentManager.take_deferred_requests (fun _ -> true) st in
       replace_state path st visible;
       List.concat_map dispatch_and_respond requests
-    
+
 (* lsp 1.28 gave the Initialized notification its (empty) parameters *)
 [%%if lsp < (1, 28, 0)]
 let is_initialized = function Lsp.Client_notification.Initialized -> true | _ -> false
