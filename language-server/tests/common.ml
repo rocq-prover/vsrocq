@@ -120,6 +120,7 @@ type _ task_approx =
   | Exec : sentence_id task_approx
   | Skip : sentence_id task_approx
   | Query : sentence_id task_approx
+  | RestartCurrentProof : (sentence_id * sentence_id) task_approx
   | Proof : ('a,sentence_id) count -> (sentence_id * 'a * sentence_id) task_approx
 
 let task : type a. Scheduler.task -> a task_approx -> (a,string) Result.t =
@@ -130,6 +131,7 @@ let task : type a. Scheduler.task -> a task_approx -> (a,string) Result.t =
     | Exec, Exec { id } -> Ok id
     | Skip, Skip { id } -> Ok id
     | Query, Query { id } -> Ok id
+    | RestartCurrentProof, RestartCurrentProof { id; opener_id } -> Ok (id, opener_id)
     | Proof c, OpaqueProof { tasks; opener_id; terminator } ->
         count (List.map ~f:(fun x -> x.id) tasks) c >>= (fun l ->
         Ok (opener_id,l,terminator.id))
@@ -137,6 +139,7 @@ let task : type a. Scheduler.task -> a task_approx -> (a,string) Result.t =
     | _, Query _ -> Error "unexpected Query"
     | _, Exec _ -> Error "unexpected Exec"
     | _, OpaqueProof _ -> Error "unexpected OpaqueProof"
+    | _, RestartCurrentProof _ -> Error "unexpected RestartCurrentProof"
     | _, Block _ -> Error "unexpected Block"
 
 
