@@ -129,6 +129,8 @@ type state = {
   exec_event_cancel_handle : Sel.Event.cancellation_handle option;
   execution_state : ExecutionManager.state;
   doc_id : document_id;
+  cursor : int option;
+      (** Position of the cursor in the document, when the goal view follows it *)
 }
 
 let init ~feedback_pipe vs =
@@ -138,6 +140,7 @@ let init ~feedback_pipe vs =
     exec_event_cancel_handle = None;
     execution_state = ExecutionManager.init ~feedback_pipe vs;
     doc_id = feedback_pipe.doc_id;
+    cursor = None;
   }
 
 let reset st vs ~feedback_pipe =
@@ -627,6 +630,205 @@ let get_messages document id =
   in
   match error with Some (_oloc, msg, _) -> (DiagnosticSeverity.Error, pp_of_rocqpp msg) :: feedback | None -> feedback
 
+(* Goals reported in messages. A message can contain parts tagged "goal",
+   each with a name tagged "goal.name", hypotheses tagged "goal.hyp" and a
+   conclusion tagged "goal.concl". When no proof is open, they are displayed
+   as goals in the proof view. Equations reports the holes of a definition
+   this way, in warnings located at the holes. *)
+module MessageGoals = struct
+
+  let rec find tag d =
+    match Pp.repr d with
+    | Pp.Ppcmd_tag (t, d) when String.equal t tag -> [d]
+    | Pp.Ppcmd_tag (_, d) | Pp.Ppcmd_box (_, d) -> find tag d
+    | Pp.Ppcmd_glue l -> List.flatten (List.map (find tag) l)
+    | _ -> []
+
+  let rec strip tag d =
+    match Pp.repr d with
+    | Pp.Ppcmd_tag (t, _) when String.equal t tag -> Pp.mt ()
+    | Pp.Ppcmd_tag (t, d) -> Pp.tag t (strip tag d)
+    | Pp.Ppcmd_box (b, d) -> Pp.unrepr (Pp.Ppcmd_box (b, strip tag d))
+    | Pp.Ppcmd_glue l -> Pp.unrepr (Pp.Ppcmd_glue (List.map (strip tag) l))
+    | _ -> d
+
+  let rec is_blank d =
+    match Pp.repr d with
+    | Pp.Ppcmd_string s -> String.equal (String.trim s) ""
+    | Pp.Ppcmd_glue l -> List.for_all is_blank l
+    | Pp.Ppcmd_box (_, d) | Pp.Ppcmd_tag (_, d) -> is_blank d
+    | _ -> true
+
+  (** The goals of a message: name, hypotheses and conclusion *)
+  let goals msg =
+    find "goal" msg |> List.filter_map (fun g ->
+        match find "goal.concl" g with
+        | concl :: _ ->
+          let name = match find "goal.name" g with
+            | n :: _ -> Some (Pp.string_of_ppcmds n)
+            | [] -> None
+          in
+          Some (name, find "goal.hyp" g, concl)
+        | [] -> None)
+
+  (* Only the flags that Rocq appends to warnings, e.g. "[name,category]" *)
+  let is_warning_flags d =
+    let s = String.trim (Pp.string_of_ppcmds d) in
+    let n = String.length s in
+    n >= 2 && s.[0] = '[' && s.[n - 1] = ']' && not (String.contains s ' ')
+
+  (** The message without its goals, if something remains *)
+  let remainder msg =
+    let r = strip "goal" msg in
+    if is_blank r || is_warning_flags r then None else Some r
+
+  (** Proof states: messages tagged "goals.at-cursor" report the goals at
+      their location (e.g. the steps of a tactic script inside a sentence).
+      They are only displayed when the cursor is at their location. *)
+  let is_proof_state msg = not (List.is_empty (find "goals.at-cursor" msg))
+
+  (** Remove the goals from feedback messages, dropping the messages that
+      only contained goals. *)
+  let without_goals feedback =
+    List.filter_map (fun (lvl, oloc, qf, msg as fb) ->
+        if List.is_empty (goals msg) then Some fb
+        else Option.map (fun r -> (lvl, oloc, qf, r)) (remainder msg))
+      feedback
+end
+
+let at_cursor st oloc =
+  match st.cursor, oloc with
+  | Some c, Some loc -> loc.Loc.bp <= c && c <= loc.Loc.ep
+  | _ -> false
+
+(* The sentence containing the cursor, when it is not the sentence whose state
+   is displayed, i.e. when the cursor is inside a sentence. *)
+let cursor_sentence document st id_opt =
+  match st.cursor with
+  | None -> None
+  | Some c ->
+    match Document.find_sentence document c with
+    | Some { id = sid } when not (Option.equal Stateid.equal (Some sid) id_opt) -> Some sid
+    | _ -> None
+
+(* Messages located at the cursor, from the sentence containing it when it is
+   not the sentence whose state is displayed: e.g. the context and goal of a
+   hole, reported by a warning located at the hole, while the cursor is
+   inside the definition. *)
+let cursor_messages document st id_opt =
+  match cursor_sentence document st id_opt with
+  | None -> []
+  | Some sid ->
+    Document.feedback document sid
+    |> List.filter (fun (_, oloc, _, _) -> at_cursor st oloc)
+
+(* The goals reported by feedback messages, those located at the cursor
+   first. *)
+let message_goals st feedback =
+  let goals =
+    List.flatten (List.map (fun (_, oloc, _, msg) ->
+        List.map (fun g -> (at_cursor st oloc, g)) (MessageGoals.goals msg)) feedback)
+  in
+  let first, rest = List.partition fst goals in
+  List.mapi (fun i (_, (name, hyps, concl)) -> (succ i, name, hyps, concl)) (first @ rest)
+
+let convert_feedback feedback =
+  List.map (fun (lvl, _oloc, _, msg) -> (DiagnosticSeverity.of_feedback_level lvl, pp_of_rocqpp msg)) feedback
+
+(* Is the cursor on the last line of sentence [id], i.e. right after it? *)
+let cursor_after document st id =
+  match st.cursor with
+  | None -> true (* the view does not follow the cursor *)
+  | Some c ->
+    match Document.get_sentence document id with
+    | None -> false
+    | Some { stop } ->
+      let raw = Document.raw_document document in
+      (RawDocument.position_of_loc raw stop).line = (RawDocument.position_of_loc raw c).line
+
+(* The proof and messages of the proof view, in Pp mode.
+
+   When the cursor is inside a sentence, the messages of this sentence that
+   concern the whole sentence (without location, e.g. the output of a
+   [Print] command) or the position of the cursor are displayed, with its
+   error.
+
+   When a proof is open, the goals are the ones of the sentence whose state
+   is displayed, as usual, and so are the messages, unless the cursor is
+   inside a sentence which has messages to display as above.
+
+   Otherwise, when the cursor is inside a sentence, only this sentence is
+   reported: its messages as above, and the goals reported by its messages
+   (e.g. the holes of a definition) or the proof state at the cursor (e.g.
+   in a tactic script). When the cursor is right after a sentence (on its
+   last line), this sentence is reported: its error, goals and messages.
+   Elsewhere, nothing is reported, so that the messages of previous
+   sentences do not linger. *)
+let pp_proof_view document st id_opt proof =
+  let error_of id =
+    match Document.error document id with
+    | Some (_oloc, msg, _) -> [ (DiagnosticSeverity.Error, pp_of_rocqpp msg) ]
+    | None -> []
+  in
+  (* The messages of a sentence, without proof states, goals and the
+     messages located elsewhere than at the cursor if [inside] *)
+  let messages_of ~inside sid =
+    let feedback = Document.feedback document sid in
+    let feedback = List.filter (fun (_, _, _, msg) -> not (MessageGoals.is_proof_state msg)) feedback in
+    let feedback = MessageGoals.without_goals feedback in
+    let feedback =
+      if inside then
+        List.filter (fun (_, oloc, _, _) -> Option.is_empty oloc || at_cursor st oloc) feedback
+      else feedback
+    in
+    error_of sid @ convert_feedback feedback
+  in
+  let inside_sentence = cursor_sentence document st id_opt in
+  match proof with
+  | Some _ ->
+    let inside_messages = Option.cata (messages_of ~inside:true) [] inside_sentence in
+    let messages =
+      if not (List.is_empty inside_messages) then inside_messages
+      else
+        match id_opt with
+        | None -> []
+        | Some id -> error_of id @ convert_feedback (Document.feedback document id)
+    in
+    proof, messages
+  | None ->
+    let source, inside =
+      match inside_sentence with
+      | Some sid -> Some sid, true
+      | None ->
+        match id_opt with
+        | Some id when cursor_after document st id -> Some id, false
+        | _ -> None, false
+    in
+    match source with
+    | None -> None, []
+    | Some sid ->
+      let feedback = Document.feedback document sid in
+      let states, feedback =
+        List.partition (fun (_, _, _, msg) -> MessageGoals.is_proof_state msg) feedback in
+      let state =
+        if not inside then None
+        else List.find_opt (fun (_, oloc, _, _) -> at_cursor st oloc) states
+      in
+      let goals = message_goals st feedback in
+      let proof = match state with
+        | Some (_, _, _, msg) ->
+          (* The proof state at the cursor, possibly without goals *)
+          let goals = List.mapi (fun i (name, hyps, concl) -> (succ i, name, hyps, concl))
+              (MessageGoals.goals msg) in
+          Some (ProofState.of_goals goals)
+        | None -> if List.is_empty goals then None else Some (ProofState.of_goals goals)
+      in
+      proof, messages_of ~inside sid
+
+let get_string_cursor_messages document st id_opt =
+  cursor_messages document st id_opt
+  |> List.map (fun (lvl, _oloc, _, msg) -> (DiagnosticSeverity.of_feedback_level lvl, Pp.string_of_ppcmds msg))
+
 let get_string_messages document id =
   let error = Document.error document id in
   let feedback = Document.feedback document id in
@@ -653,24 +855,36 @@ let handle_event ~uri ~printing document st ev =
       let state, events = observe document st id ~block_on_first_error ~background in
       ([], make_handled_event ~state:(state, { highlights = true; diagnostics = false }) ~events ())
   | SendProofView (Some id) when Document.has_sentence document id ->
-      let proof, pp_proof =
+      let proof, pp_proof, messages =
         ProverThread.try_run ~doc_id:st.doc_id ~name:"SendProofView" ~timeout:1.0 (fun () ->
           match pp_mode with
-          | Pp -> (get_proof ~printing document st (Some id), None)
-          | String -> (None, get_string_proof ~printing document st (Some id)))
-        |> function Terminated(a,b) -> a,b | _ -> None,None
+          | Pp ->
+            let proof, messages = pp_proof_view document st (Some id) (get_proof ~printing document st (Some id)) in
+            (proof, None, Some messages)
+          | String -> (None, get_string_proof ~printing document st (Some id), None))
+        |> function Terminated (a, b, c) -> a, b, c | _ -> None, None, None
       in
       let messages, pp_messages =
-        match pp_mode with Pp -> (get_messages document id, []) | String -> ([], get_string_messages document id)
+        match pp_mode with
+        | Pp -> (Option.default (get_messages document id) messages, [])
+        | String -> ([], get_string_cursor_messages document st (Some id) @ get_string_messages document id)
       in
       let range = Document.range_of_id document id in
       let params = Notification.Server.ProofViewParams.{ proof; messages; pp_proof; pp_messages; range } in
       let notification = Notification.Server.ProofView params in
       ([], make_handled_event ~notification ())
   | SendProofView _ ->
+      let proof, messages, pp_messages =
+        match pp_mode with
+        | Pp ->
+          ProverThread.try_run ~doc_id:st.doc_id ~name:"SendProofView" ~timeout:1.0 (fun () ->
+              pp_proof_view document st None None)
+          |> (function Terminated (proof, messages) -> (proof, messages, []) | _ -> (None, [], []))
+        | String -> (None, [], get_string_cursor_messages document st None)
+      in
       let params =
         Notification.Server.ProofViewParams.
-          { proof = None; pp_proof = None; messages = []; pp_messages = []; range = Range.top () }
+          { proof; pp_proof = None; messages; pp_messages; range = Range.top () }
       in
       let notification = Notification.Server.ProofView params in
       ([], make_handled_event ~notification ())
@@ -682,15 +896,20 @@ let handle_event ~uri ~printing document st ev =
       let notification = Notification.Server.MoveCursor { uri; range } in
       ([], make_handled_event ~notification ())
   | InterpretTo (mode, End) ->
+      let st = { st with cursor = None } in
       let state, events = real_interpret_to_end document st mode in
       ([], make_handled_event ~state:(state, highlight_if_manual mode) ~events ())
   | InterpretTo (mode, Next) ->
+      let st = { st with cursor = None } in
       let state, events = real_interpret_to_next document st mode in
       ([], make_handled_event ~state:(state, highlight_if_manual mode) ~events ())
   | InterpretTo (mode, Point (p, point_interp_mode)) ->
+      let cursor = RawDocument.loc_of_position (Document.raw_document document) p in
+      let st = { st with cursor = Some cursor } in
       let state, events = real_interpret_to_position document st p mode ~point_interp_mode in
       ([], make_handled_event ~state:(state, highlight_if_manual mode) ~events ())
   | InterpretTo (mode, Previous) ->
+      let st = { st with cursor = None } in
       let state, events = real_interpret_to_previous document st mode in
       ([], make_handled_event ~state:(state, highlight_if_manual mode) ~events ())
 
