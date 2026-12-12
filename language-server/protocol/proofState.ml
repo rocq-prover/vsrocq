@@ -115,6 +115,14 @@ let mk_goal_diff diff_goal_map env sigma g =
     goal = pp_of_rocqpp ccl;
   }
 
+let of_goals goals =
+  let goals =
+    List.map (fun (id, name, hyps, concl) ->
+        { id; name; hypotheses = List.map pp_of_rocqpp hyps; goal = pp_of_rocqpp concl })
+      goals
+  in
+  { goals; shelvedGoals = []; givenUpGoals = []; unfocusedGoals = [] }
+
 let proof_of_state st =
   match st.Vernacstate.interp.lemmas with
   | None -> None

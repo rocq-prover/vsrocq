@@ -22,13 +22,6 @@ let shift_loc ~start ~offset loc =
   else if loc_stop > start then Loc.shift_loc 0 offset loc
   else loc
 
-let shift_feedback ~start ~offset (level, oloc, qf, msg as feedback) =
-  match oloc with
-  | None -> feedback
-  | Some loc ->
-    let loc' = shift_loc ~start ~offset loc in
-    if loc' == loc then feedback else (level, Some loc', qf, msg)
-
 let shift_1qf ~start ~offset q =
   let loc = Quickfix.loc q in
   let loc' = shift_loc ~start ~offset loc in
@@ -36,6 +29,21 @@ let shift_1qf ~start ~offset q =
 
 let shift_quickfix ~start ~offset qf =
   Option.Smart.map (CList.Smart.map (shift_1qf ~start ~offset)) qf
+
+(* The quickfixes of a message are shifted with it, otherwise they would
+   apply to the wrong part of the document after an edit above them *)
+let shift_feedback ~start ~offset (level, oloc, qf, msg as feedback) =
+  let oloc' = match oloc with
+    | None -> oloc
+    | Some loc ->
+      let loc' = shift_loc ~start ~offset loc in
+      if loc' == loc then oloc else Some loc'
+  in
+  let qf' = match shift_quickfix ~start ~offset (Some qf) with
+    | Some qf' -> qf'
+    | None -> qf
+  in
+  if oloc' == oloc && qf' == qf then feedback else (level, oloc', qf', msg)
 
 let shift_checking_result ~start ~offset = function
   | Success _ | Failure ((None,_),_,_) as x -> x
