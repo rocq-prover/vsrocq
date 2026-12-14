@@ -92,3 +92,32 @@ let %test_unit "schedule: empty proof" =
   [%test_eq: sentence_id] o s1.id;
   [%test_eq: sentence_id] t s2.id;
   ()
+
+let %test_unit "schedule: restart" =
+  let st = dm_init_and_parse_test_doc ()~text:"Lemma a : True. Proof. idtac. Restart. Restart. exact I. Qed. Check a." in
+  let st, (s1, (s2, (s3, (s4, (s5, (s6, (s7, (s8, ())))))))) = dm_parse st (P(P(P(P(P(P(P(P O)))))))) in
+  let init, (r, opener) = task st s4.id RestartCurrentProof in
+  [%test_eq: sentence_id option] (Some s3.id) init;
+  [%test_eq: sentence_id] r s4.id;
+  [%test_eq: sentence_id] opener s1.id;
+  let init, (_, opener) = task st s5.id RestartCurrentProof in
+  [%test_eq: sentence_id option] (Some s4.id) init;
+  [%test_eq: sentence_id] opener s1.id;
+  (* not delegated *)
+  let init, _ = task st s7.id Exec in
+  [%test_eq: sentence_id option] (Some s6.id) init
+
+let %test_unit "schedule: restart outside a proof" =
+  let st = dm_init_and_parse_test_doc ()~text:"Restart." in
+  let st, (s1, ()) = dm_parse st (P O) in
+  ignore (task st s1.id Skip)
+
+let %test_unit "schedule: restart after side effect" =
+  let st = dm_init_and_parse_test_doc ()~text:"Lemma a : True. Definition f := 0. Restart. exact I. Qed." in
+  let st, (s1, (s2, (s3, (s4, (s5, ()))))) = dm_parse st (P(P(P(P(P O))))) in
+  ignore (task st s3.id Skip)
+
+let %test_unit "schedule: restart with control" =
+  let st = dm_init_and_parse_test_doc ()~text:"Lemma a : True. Time Restart. exact I. Qed." in
+  let st, (s1, (s2, (s3, (s4, ())))) = dm_parse st (P(P(P(P O)))) in
+  ignore (task st s2.id Skip)

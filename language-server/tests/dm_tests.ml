@@ -630,3 +630,34 @@ let%test_unit "definition.same_document_constructor" =
     [%test_eq: ((int * int) * string) option] (definition_at st 38) (Some ((19, 20), test_path))
   end
 
+let check_restart_edit ~before ~edit:(old, text) ~errors =
+  let st, init_events = em_init_test_doc ~text:before in
+  let st = handle_dm_events Sel.Todo.(add init_events (DocumentManager.interpret_to_end ())) st in
+  let start = String.substr_index_exn before ~pattern:old in
+  let st = edit_text st ~start ~stop:(start + String.length old) ~text in
+  let st = handle_dm_events Sel.Todo.(add empty (DocumentManager.interpret_to_end ())) st in
+  let doc = DocumentManager.Internal.document st in
+  [%test_eq: int] errors (List.length (Document.all_checking_errors doc))
+
+let restart_text = "Lemma x : True. idtac. exact I. Restart. exact I. Qed. Check x."
+
+let%test_unit "restart.edit_abandoned_step" =
+  check_restart_edit ~before:restart_text ~edit:("idtac.", "fail.") ~errors:1
+
+let%test_unit "restart.delete_abandoned_step" =
+  check_restart_edit ~before:restart_text ~edit:("idtac. ", "") ~errors:0
+
+let%test_unit "restart.insert_side_effect" =
+  check_restart_edit ~before:restart_text ~edit:("idtac.", "idtac. Definition f := 0.") ~errors:2
+
+let%test_unit "restart.remove_side_effect" =
+  check_restart_edit ~before:"Lemma x : True. Definition f := 0. exact I. Restart. exact I. Qed. Check x." ~edit:("Definition f := 0.", "idtac.") ~errors:0
+
+let%test_unit "restart.delete" =
+  check_restart_edit ~before:restart_text ~edit:("Restart. ", "") ~errors:1
+
+let%test_unit "restart.insert" =
+  check_restart_edit ~before:"Lemma x : True. exact I. exact I. Qed. Check x." ~edit:("exact I. ", "exact I. Restart. ") ~errors:0
+
+let%test_unit "restart.edit_opener" =
+  check_restart_edit ~before:restart_text ~edit:("True", "False -> True") ~errors:4 (* both exact I, Qed, Check *)

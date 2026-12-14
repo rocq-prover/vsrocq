@@ -30,12 +30,12 @@ type settings = {
 }
 
 let settings : settings ref = ref {
-  check_mode = Settings.Mode.Manual;
+  check_mode = Settings.default.proof.mode;
   diff_mode = Settings.Goals.Diff.Mode.Off;
   pp_mode = Settings.Goals.PrettyPrint.Pp;
-  point_interp_mode = Settings.PointInterpretationMode.Cursor;
-  block_on_first_error = true;
-  preempt = false;
+  point_interp_mode = Settings.default.proof.pointInterpretationMode;
+  block_on_first_error = Settings.default.proof.block;
+  preempt = Settings.default.interrupt.preempt;
 }
 
 let set_options s =

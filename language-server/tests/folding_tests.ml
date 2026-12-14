@@ -674,3 +674,24 @@ let%test_unit "folding.moved_sentence_folds_at_current_lines" =
   let st = handle_events st events in
   let expected = folding_ranges_of (insert ^ text) in
   [%test_eq: string] (string_of_folding_ranges expected) (string_of_folding_ranges (DocumentManager.get_folding_ranges st))
+
+let%test_unit "folding.restart_closes_bullets_and_subproofs" =
+  let ranges = folding_ranges_of {|Lemma foo : True /\ True.
+Proof.
+  split.
+  -
+    {
+      exact I.
+  Restart.
+  split.
+  -
+    exact I.
+  -
+    exact I.
+Qed.|} in
+  let check = assert_has_folding_range ~kind:Lsp.Types.FoldingRangeKind.Region in
+  check ~startLine:1 ~endLine:12 ranges;
+  check ~startLine:3 ~endLine:5 ranges;
+  check ~startLine:4 ~endLine:5 ranges;
+  check ~startLine:8 ~endLine:9 ranges;
+  check ~startLine:10 ~endLine:11 ranges

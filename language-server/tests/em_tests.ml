@@ -40,6 +40,78 @@ let%test_unit "exec: finished proof" =
     D (s4.id,Information,".*True.*")
   ]
 
+(* The private constants of [abstract] are declared with their bodies: the
+   proof is declared in the state of its opener, as by the STM *)
+let%test_unit "exec: abstract in a transparent proof" =
+  let st, events = em_init_test_doc ~text:"Lemma x : True /\\ True. split; abstract exact I. Defined. Print Assumptions x." in
+  let st, (s1, (s2, (s3, (s4, ())))) = dm_parse st (P(P(P(P O)))) in
+  let exec_events = DocumentManager.interpret_to_end () in
+  let todo = Sel.Todo.(add events exec_events) in
+  let st = handle_dm_events todo st in
+  check_diag st [
+    D (s4.id,Information,".*Closed under the global context.*")
+  ]
+
+let%test_unit "exec: abstract in an opaque proof" =
+  let st, events = em_init_test_doc ~text:"Lemma x : True /\\ True. split; abstract exact I. Qed. Print Assumptions x." in
+  let st, (s1, (s2, (s3, (s4, ())))) = dm_parse st (P(P(P(P O)))) in
+  let exec_events = DocumentManager.interpret_to_end () in
+  let todo = Sel.Todo.(add events exec_events) in
+  let st = handle_dm_events todo st in
+  check_diag st [
+    D (s4.id,Information,".*Closed under the global context.*")
+  ]
+
+(* A transparent proof is not delegated, so the master declares it in the
+   state of its opener. *)
+let%test_unit "exec: abstract in a transparent proof, delegation mode" =
+  let st, events = em_init_test_doc ~text:"Lemma x : True /\\ True. split; abstract exact I. Defined. Print Assumptions x." in
+  let st, (s1, (s2, (s3, (s4, ())))) = dm_parse st (P(P(P(P O)))) in
+  set_delegation_mode (DelegateProofsToWorkers { number_of_workers = 1 });
+  let todo = Sel.Todo.(add events (DocumentManager.interpret_to_end ())) in
+  let st = handle_dm_events todo st in
+  check_diag st [
+    D (s4.id,Information,".*Closed under the global context.*")
+  ];
+  ExecutionManager.set_default_options ()
+
+(* The opener of [y] follows a delegated proof, so its state holds [x].
+   Only the private constant of [y] is checked: the master lists [x] as an
+   axiom (or, since Rocq 9.4, as an opaque proof it cannot access), because
+   the worker does not send the proof term of a delegated proof back to the
+   master (a known bug). *)
+let%test_unit "exec: abstract in a transparent proof after a delegated proof" =
+  let st, events = em_init_test_doc ~text:"Lemma x : True. exact I. Qed. Lemma y : True /\\ True. split; [exact x | abstract exact I]. Defined. Print Assumptions y. Check (x, y)." in
+  let st, (s1, (s2, (s3, (s4, (s5, (s6, (s7, (s8, ())))))))) = dm_parse st (P(P(P(P(P(P(P(P O)))))))) in
+  set_delegation_mode (DelegateProofsToWorkers { number_of_workers = 1 });
+  let todo = Sel.Todo.(add events (DocumentManager.interpret_to_end ())) in
+  let st = handle_dm_events todo st in
+  check_no_processing st;
+  check_diag st [
+    D (s7.id,Information,"\\(Axioms\\|Closed under the global context\\|Opaque proofs that could not be accessed\\)")
+  ];
+  let messages = List.map ~f:(fun d -> string_of_message d.Lsp.Types.Diagnostic.message) (DocumentManager.all_diagnostics st) in
+  [%test_pred: string list]
+    (List.for_all ~f:(fun m -> not (String.is_substring m ~substring:"y_subproof")))
+    messages;
+  check_diag st [
+    D (s8.id,Information,".*True \\* (True /\\\\ True).*")
+  ];
+  ExecutionManager.set_default_options ()
+
+(* An opaque proof in a section without [Proof using] is not delegated, so
+   the master declares it in the state of its opener. *)
+let%test_unit "exec: abstract in a section proof without Proof using, delegation mode" =
+  let st, events = em_init_test_doc ~text:"Section S. Variable A : Prop. Hypothesis a : A. Lemma x : A /\\ True. split; [exact a | abstract exact I]. Qed. End S. Print Assumptions x." in
+  let st, (s1, (s2, (s3, (s4, (s5, (s6, (s7, (s8, ())))))))) = dm_parse st (P(P(P(P(P(P(P(P O)))))))) in
+  set_delegation_mode (DelegateProofsToWorkers { number_of_workers = 1 });
+  let todo = Sel.Todo.(add events (DocumentManager.interpret_to_end ())) in
+  let st = handle_dm_events todo st in
+  check_diag st [
+    D (s8.id,Information,".*Closed under the global context.*")
+  ];
+  ExecutionManager.set_default_options ()
+
 let%test_unit "exec: finished proof skip" =
   let st, events = em_init_test_doc ~text:"Lemma x : True. trivial. Qed. Check x." in
   let st, (s1, (s2, (s3, (s4, ())))) = dm_parse st (P(P(P(P O)))) in
@@ -263,3 +335,48 @@ let%test_unit "exec: sentence after an inserted definition checked again" =
 
 let%test_unit "exec: qed checked again after a step inserted before it" =
   check_no_error (insert_and_run ~text:"Lemma x : True. Proof. Qed." ~at:23 ~insert:"exact I. ")
+
+let run_to_end text spec =
+  let st, events = em_init_test_doc ~text in
+  let st, sentences = dm_parse st spec in
+  let st = handle_dm_events Sel.Todo.(add events (DocumentManager.interpret_to_end ())) st in
+  st, sentences
+
+let check_errors st n =
+  [%test_eq: int] n (List.length (Document.all_checking_errors (DocumentManager.Internal.document st)))
+
+let%test_unit "exec: restart" =
+  let text = "Lemma x : True /\\ True. Proof. split. Restart. split. - exact I. Restart. split. { exact I. Restart. exact (conj I I). Qed. Check x." in
+  List.iter ExecutionManager.[CheckProofsInMaster; DelegateProofsToWorkers { number_of_workers = 1 }; SkipProofs] ~f:(fun mode ->
+    set_delegation_mode mode;
+    let st, events = em_init_test_doc ~text in
+    let st = handle_dm_events Sel.Todo.(add events (DocumentManager.interpret_to_end ())) st in
+    check_errors st 0);
+  ExecutionManager.set_default_options ()
+
+let%test_unit "exec: restart needs a whole new proof" =
+  let st, (s1, (s2, (s3, (s4, ())))) = run_to_end "Lemma x : True. exact I. Restart. Qed." (P(P(P(P O)))) in
+  check_errors st 1;
+  check_diag st [ D (s4.id,Error,".*incomplete proof.*") ]
+
+let%test_unit "exec: restart recovers from errors and reports them" =
+  let st, (s1, (s2, (s3, (s4, (s5, ()))))) = run_to_end "Lemma x : True. apply foobar. Restart. exact I. Qed." (P(P(P(P(P O))))) in
+  check_errors st 1;
+  check_diag st [ D (s2.id,Error,".*foobar.*") ]
+
+let%test_unit "exec: restart nested proof" =
+  let st, _ = run_to_end "Set Nested Proofs Allowed. Lemma x : True. Lemma y : False -> True. idtac. Restart. intros f. exact I. Qed. exact I. Qed." (P(P(P(P(P(P(P(P(P(P O)))))))))) in
+  check_errors st 0
+
+let%test_unit "exec: restart of a proof that failed to start" =
+  let st, (s1, (s2, (s3, ()))) = run_to_end "Lemma x : foobar. idtac. Restart." (P(P(P O))) in
+  check_diag st [ D (s3.id,Error,".*Cannot restart.*") ]
+
+let%test_unit "exec: restart of a nested proof that failed to start" =
+  let st, (s1, (s2, (s3, (s4, ())))) = run_to_end "Set Nested Proofs Allowed. Lemma x : True. Lemma y : foobar. Restart." (P(P(P(P O)))) in
+  check_diag st [ D (s4.id,Error,".*Cannot restart.*") ]
+
+let%test_unit "exec: restart after a side effect" =
+  let st, (s1, (s2, (s3, (s4, (s5, ()))))) = run_to_end "Lemma x : True. Definition f := 0. Restart. exact I. Qed." (P(P(P(P(P O))))) in
+  check_errors st 1;
+  check_diag st [ D (s3.id,Error,".*side effects.*") ]

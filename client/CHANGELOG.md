@@ -1,3 +1,3 @@
 # Change Log
 
-Please see https://github.com/coq-community/vscoq/releases for the latest release notes.
+Please see [Releases](https://github.com/rocq-prover/vsrocq/releases) for the latest release notes.

@@ -13,44 +13,32 @@
 
 let log = Log.mk_log "duneInteraction"
 
-open Ppx_yojson_conv_lib.Yojson_conv.Primitives
+open Sexplib
 
-(** A Dune dependency. Only the optional [File] entry matters for validating
-    that a copy action reads the source file it reports. *)
-type dependency = {
-  file : (string * string) option [@yojson.key "File"];
-} [@@deriving of_yojson] [@@yojson.allow_extra_fields]
+(** The value of the field [name] of a Dune rule, printed by [dune rules] as
+    an association list *)
+let rule_field name = function
+  | Sexp.List fields ->
+    List.find_map (function
+      | Sexp.List [Sexp.Atom key; value] when String.equal key name -> Some value
+      | _ -> None) fields
+  | Sexp.Atom _ -> None
 
-(** A Dune action relevant to definition lookup. Actions other than a direct
-    copy cannot establish a source-file mapping. *)
-type action =
-  | Copy of {source : string; target : string}
-  | Other
-
-let action_of_yojson = function
-  | `List [`String "copy"; `String source; `String target] -> Copy {source; target}
-  | _ -> Other
-
-(** The part of a Dune rule used to map a build artifact back to a source
-    file. Its decoder consumes the original Dune JSON rule directly. *)
-type rule = {
-  action : action;
-  deps : dependency list;
-} [@@deriving of_yojson] [@@yojson.allow_extra_fields]
-
-(** Return the source copied to [file] when Dune returned one copy rule. *)
+(** Return the source copied to [file] when Dune returned one copy rule whose
+    dependencies include that source file. Actions other than a direct copy
+    cannot establish a source-file mapping. *)
 let source_of_rules ~file = function
-  | `List [rule] ->
-    begin try match rule_of_yojson rule with
-    | {action = Copy {source; target}; deps} when String.equal file target ->
-      let is_source_dependency {file} =
-        match file with
-        | Some ("In_source_tree", dependency) -> String.equal source dependency
+  | [rule] ->
+    begin match rule_field "action" rule, rule_field "deps" rule with
+    | Some (Sexp.List [Sexp.Atom "copy"; Sexp.Atom source; Sexp.Atom target]),
+      Some (Sexp.List deps) when String.equal file target ->
+      let is_source_dependency = function
+        | Sexp.List [Sexp.Atom "File"; Sexp.List [Sexp.Atom "In_source_tree"; Sexp.Atom dependency]] ->
+          String.equal source dependency
         | _ -> false
       in
       if List.exists is_source_dependency deps then Some source else None
     | _ -> None
-    with Ppx_yojson_conv_lib.Yojson_conv.Of_yojson_error _ -> None
     end
   | _ -> None
 
@@ -109,9 +97,10 @@ let source_of_file ~root file =
     let dune, environment = resolve_command () in
     let stdout_read, stdout_write = Unix.pipe () in
     let stderr = Unix.openfile Filename.null [Unix.O_WRONLY] 0 in
+    (* The rules are printed as S-expressions: --format=json requires Dune 3.22 *)
     let process =
       try Unix.create_process_env dune
-        [| dune; "rules"; "--root"; root; "--display=quiet"; "--format=json"; file |]
+        [| dune; "rules"; "--root"; root; "--display=quiet"; file |]
         environment Unix.stdin stdout_write stderr
       with error ->
         Unix.close stdout_read;
@@ -124,7 +113,7 @@ let source_of_file ~root file =
     let stdout = Unix.in_channel_of_descr stdout_read in
     let rules =
       Fun.protect ~finally:(fun () -> close_in_noerr stdout) (fun () ->
-        try Some (Yojson.Safe.from_channel stdout) with
+        try Some (Sexp.input_sexps stdout) with
         | error ->
           log.debug (fun () -> "Cannot decode Dune rules: " ^ Printexc.to_string error);
           None)

@@ -29,6 +29,9 @@ type executable_sentence = {
   classif : Vernacextend.vernac_classification;
   synterp : Vernacstate.Synterp.t;
   error_recovery : error_recovery_strategy;
+  qed_opener : sentence_id option;
+  (* For the terminator (Qed, Defined) of a proof without side effects, the
+     proof opener: the proof is declared in its state, as by the STM *)
 }
 
 type task =
@@ -41,6 +44,7 @@ type task =
                      tasks : executable_sentence list; (* non empty list *)
                    }
   | Query of executable_sentence
+  | RestartCurrentProof of { id: sentence_id; opener_id: sentence_id; synterp : Vernacstate.Synterp.t }
 
 (*
   | SubProof of ast list
@@ -169,13 +173,41 @@ let proof_opener_guarantees_opacity = function
   | Vernacextend.GuaranteesOpacity, _ -> true
   | Vernacextend.Doesn'tGuaranteeOpacity, _ -> false
 
+let is_restart (ast : Synterp.vernac_control_entry) =
+  match ast.CAst.v with
+  | { control = []; expr = VernacSynPure VernacRestart } -> true
+  | _ -> false
+
+(* Side effects extruded at the top level cannot be
+   undone by going back to the state of the proof opener *)
+let has_side_effects_that_are_extruded { classif } =
+  let open Vernacextend in
+  match classif with
+  | VtStartProof _ | VtSideff _ | VtQed _ -> true
+  | VtProofStep _ | VtQuery | VtProofMode _ | VtMeta -> false
+
+let can_restart block =
+  not (List.exists has_side_effects_that_are_extruded block.proof_sentences)
+
+(* Only plain proof steps can be delegated to a worker *)
+let is_plain_proof_step { classif } =
+  let open Vernacextend in
+  match classif with
+  | VtProofStep _ | VtQuery -> true
+  | VtStartProof _ | VtSideff _ | VtQed _ | VtProofMode _ | VtMeta -> false
+
+(* The base of Restart is the previous sentence, not the proof opener, so that
+   the steps it abandons are still executed and edits to them invalidate it *)
+let restart_task id synterp st =
+  match st.proof_blocks with
+  | [] -> Skip { id; error = Some (Pp.str "No open proof to restart.") }
+  | block :: _ when can_restart block ->
+    RestartCurrentProof { id; opener_id = block.opener_id; synterp }
+  | _ -> Skip { id; error = Some (Pp.str "Restart is not supported after commands with side effects or nested proofs.") }
+
 let is_opaque_flat_proof terminator section_depth block =
   let open Vernacextend in
-  let has_side_effect { classif } = match classif with
-    | VtStartProof _ | VtSideff _ | VtQed _ | VtProofMode _ | VtMeta -> true
-    | VtProofStep _ | VtQuery -> false
-  in
-  if List.exists has_side_effect block.proof_sentences
+  if not (List.for_all is_plain_proof_step block.proof_sentences)
     || not (proof_opener_guarantees_opacity block.opener_type) then None
   else match terminator with
   | VtDrop -> Some Vernacexpr.SsEmpty
@@ -186,7 +218,7 @@ let is_opaque_flat_proof terminator section_depth block =
 
 let push_state id ast raw_ast synterp classif st =
   let open Vernacextend in
-  let ex_sentence = { id; ast; raw_ast; classif; synterp; error_recovery = RSkip } in
+  let ex_sentence = { id; ast; raw_ast; classif; synterp; error_recovery = RSkip; qed_opener = None } in
   match classif with
   | VtStartProof opener_type ->
     base_id st, open_proof_block ex_sentence opener_type st, Exec ex_sentence
@@ -196,6 +228,10 @@ let push_state id ast raw_ast synterp classif st =
     | [] -> (* can happen on ill-formed documents *)
       base_id st, push_ex_sentence ex_sentence st, Exec ex_sentence
     | block :: pop ->
+      (* A proof without side effects is declared in the state of its opener *)
+      let ex_sentence =
+        if List.exists has_side_effects_that_are_extruded block.proof_sentences then ex_sentence
+        else { ex_sentence with qed_opener = Some block.opener_id } in
       (* TODO do not delegate if command with side effect inside the proof or nested lemmas *)
       match is_opaque_flat_proof terminator_type st.section_depth block with
       | Some proof_using ->
@@ -215,6 +251,8 @@ let push_state id ast raw_ast synterp classif st =
     base_id st, push_ex_sentence ex_sentence st, Exec ex_sentence
   | VtSideff _ ->
     base_id st, extrude_side_effect ex_sentence st, Exec ex_sentence
+  | VtMeta when is_restart ast ->
+    base_id st, push_ex_sentence ex_sentence st, restart_task id synterp st
   | VtMeta -> base_id st, push_ex_sentence ex_sentence st, Skip { id; error = Some (Pp.str "Unsupported command") }
   | VtProofMode _ -> base_id st, push_ex_sentence ex_sentence st, Skip { id; error = Some (Pp.str "Unsupported command") }
 
@@ -224,6 +262,7 @@ let string_of_task (task_id,(base_id,task)) =
   | Exec { id } -> Format.sprintf "Exec %s" (Stateid.to_string id)
   | OpaqueProof { terminator; tasks } -> Format.sprintf "OpaqueProof [%s | %s]" (Stateid.to_string terminator.id) (String.concat "," (List.map (fun task -> Stateid.to_string task.id) tasks))
   | Query { id } -> Format.sprintf "Query %s" (Stateid.to_string id)
+  | RestartCurrentProof { id; opener_id } -> Format.sprintf "RestartCurrentProof %s opened by %s" (Stateid.to_string id) (Stateid.to_string opener_id)
   | Block { id } -> Format.sprintf "Block %s" (Stateid.to_string id)
   in
   Format.sprintf "[%s] : [%s] -> %s" (Stateid.to_string task_id) (Option.cata Stateid.to_string "init" base_id) s
