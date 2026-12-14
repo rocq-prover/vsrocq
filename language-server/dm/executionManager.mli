@@ -92,6 +92,14 @@ val view_task : prepared_task -> [
 
 val interrupt_execution : state -> unit
 
+module Internal : sig
+
+  (** The job of a delegated proof with no steps that starts in the given
+      state, marshalled as for a worker process that is not forked *)
+  val marshal_proof_job : Vernacstate.t -> Bytes.t
+
+end
+
 (** Rocq toplevels for delegation without fork *)
 module ProofWorkerProcess : sig
   type options
