@@ -58,7 +58,7 @@ let%test_unit "goals: hypotheses are listed oldest-first" =
   let vstate = get (Utilities.get_vernac_state sentence.checked) in
 
   let pp_proof = get (Protocol.PpProofState.get_proof vstate) in
-  let pp_names = let open Protocol.PpProofState in
+  let pp_names = let open Protocol.ProofStateUtil in
     pp_proof.goals
     |> List.concat_map ~f:(fun g -> g.hypotheses)
     |> List.concat_map ~f:(fun h -> h.ids) in
