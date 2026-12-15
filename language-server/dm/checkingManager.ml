@@ -29,6 +29,11 @@ type settings = {
   preempt : bool;
 }
 
+type proof_view =
+| PpView of ProofState.t option
+| StringView of PpProofState.t option
+| StructuredView of StructuredProofState.t option
+
 let settings : settings ref = ref {
   check_mode = Settings.default.proof.mode;
   diff_mode = Settings.Goals.Diff.Mode.Off;
@@ -659,37 +664,48 @@ let handle_event ~uri ~printing document st ev =
       let state, events = observe document st id ~block_on_first_error ~background in
       ([], make_handled_event ~state:(state, { highlights = true; diagnostics = false }) ~events ())
   | SendProofView (Some id) when Document.has_sentence document id ->
-      let proof, pp_proof, struct_proof =
-        ProverThread.try_run ~doc_id:st.doc_id ~name:"SendProofView" ~timeout:1.0 (fun () ->
-          match pp_mode with
-          | Pp -> (get_proof ~printing document st (Some id), None, None)
-          | String -> (None, get_string_proof ~printing document st (Some id), None)
-          | Structured -> (None, None, get_structured_proof ~printing document st (Some id)))
-        |> function Terminated(a,b,c) -> a,b,c | _ -> None,None,None
-      in
-      let messages, pp_messages =
+    let empty_proof_view (mode: Settings.Goals.PrettyPrint.t) =
+      match mode with
+      | Pp -> PpView None
+      | String -> StringView None
+      | Structured -> StructuredView None
+    in
+    let view =
+      ProverThread.try_run ~doc_id:st.doc_id ~name:"SendProofView" ~timeout:1.0 (fun () ->
         match pp_mode with
-        | Pp | Structured -> (get_messages document id, [])
-        | String -> ([], get_string_messages document id)
-      in
-      let range = Document.range_of_id document id in
-      let notification =
-        match pp_mode with
-        | Pp | String ->
-          let params = Notification.Server.ProofViewParams.{ proof; messages; pp_proof; pp_messages; range } in
-          Notification.Server.ProofView params
-        | Structured ->
-          let params = Notification.Server.StructuredProofViewParams.{ proof=struct_proof; messages; range } in
-          Notification.Server.StructuredProofView params
-      in
-      ([], make_handled_event ~notification ())
+        | Pp -> PpView (get_proof ~printing document st (Some id))
+        | String -> StringView (get_string_proof ~printing document st (Some id))
+        | Structured -> StructuredView (get_structured_proof ~printing document st (Some id)))
+      |> function Terminated v -> v | _ -> empty_proof_view pp_mode
+    in
+    let range = Document.range_of_id document id in
+    let notification =
+      match view with
+      | PpView proof ->
+        let messages = get_messages document id in
+        let params = Notification.Server.ProofViewParams.{ proof; messages; pp_proof=None; pp_messages=[]; range } in
+        Notification.Server.ProofView params
+      | StringView pp_proof ->
+        let pp_messages = get_string_messages document id in
+        let params = Notification.Server.ProofViewParams.{ pp_proof; pp_messages; proof=None; messages=[]; range } in
+        Notification.Server.ProofView params
+      | StructuredView proof ->
+        let messages = get_messages document id in
+        let params = Notification.Server.StructuredProofViewParams.{ proof; messages; range } in
+        Notification.Server.StructuredProofView params
+    in
+    ([], make_handled_event ~notification ())
   | SendProofView _ ->
-      let params =
-        Notification.Server.ProofViewParams.
-          { proof = None; pp_proof = None; messages = []; pp_messages = []; range = Range.top () }
-      in
-      let notification = Notification.Server.ProofView params in
-      ([], make_handled_event ~notification ())
+    let notification =
+      match pp_mode with
+      | Pp | String ->
+        let params = Notification.Server.ProofViewParams.{ proof = None; pp_proof = None; messages = []; pp_messages = []; range = Range.top () } in
+        Notification.Server.ProofView params
+      | Structured ->
+        let params = Notification.Server.StructuredProofViewParams.{ proof = None; messages = []; range = Range.top () } in
+        Notification.Server.StructuredProofView params
+    in
+    ([], make_handled_event ~notification ())
   | SendBlockOnError id ->
       let range = Document.range_of_id document id in
       let notification = Notification.Server.BlockOnError { uri; range } in

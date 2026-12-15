@@ -170,7 +170,7 @@ module Notification = struct
         let params = Some (Jsonrpc.Structured.t_of_yojson params) in
         Jsonrpc.Notification.{ method_; params }
       | StructuredProofView params ->
-        let method_ = "prover/proofView" in
+        let method_ = "prover/structuredProofView" in
         let params = StructuredProofViewParams.yojson_of_t params in
         let params = Some (Jsonrpc.Structured.t_of_yojson params) in
         Jsonrpc.Notification.{ method_; params }
