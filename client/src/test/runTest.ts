@@ -4,7 +4,11 @@ import * as tmp from "tmp-promise";
 
 import { runTests } from "@vscode/test-electron";
 
-async function runSuite(suite: string, vsrocqPath: string) {
+async function runSuite(
+    suite: string,
+    vsrocqPath: string,
+    extensionTestsEnv?: { [key: string]: string },
+) {
     // The folder containing the Extension Manifest package.json
     // Passed to `--extensionDevelopmentPath`
     const extensionDevelopmentPath = path.resolve(__dirname, "../../");
@@ -43,7 +47,31 @@ async function runSuite(suite: string, vsrocqPath: string) {
         extensionDevelopmentPath,
         extensionTestsPath,
         launchArgs,
+        extensionTestsEnv,
     });
+}
+
+async function writeScript(dir: string, name: string, body: string) {
+    const script = path.join(dir, name);
+    await fs.writeFile(script, `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+    return script;
+}
+
+// A vsrocqtop whose path contains a space: a wrapper script, in a directory
+// with a space in its name, that runs the real one.
+async function vsrocqtopInDirWithSpace(vsrocqPath: string) {
+    const dir = path.join((await tmp.dir()).path, "with space");
+    await fs.mkdir(dir);
+    return writeScript(dir, "vsrocqtop", `exec "${vsrocqPath}" "$@"`);
+}
+
+// A PATH on which vsrocqtop is found but opam fails, as if it was not
+// installed, so that auto-detection must fall back to looking up vsrocqtop.
+async function pathWithoutOpam(vsrocqPath: string) {
+    const dir = (await tmp.dir()).path;
+    await writeScript(dir, "vsrocqtop", `exec "${vsrocqPath}" "$@"`);
+    await writeScript(dir, "opam", "exit 127");
+    return `${dir}${path.delimiter}${process.env.PATH}`;
 }
 
 async function main() {
@@ -60,6 +88,23 @@ async function main() {
         // without a language server.
         const missing = path.join((await tmp.dir()).path, "vsrocqtop");
         await runSuite("./noserver/index", missing);
+
+        if (process.platform !== "win32") {
+            await runSuite(
+                "./launch/index",
+                await vsrocqtopInDirWithSpace(vsrocqPath),
+            );
+            await runSuite("./launch/index", "", {
+                PATH: await pathWithoutOpam(vsrocqPath),
+            });
+        }
+
+        // Set by the CI jobs that install vsrocqtop with opam. An empty
+        // vsrocq.path makes the extension look for it with opam (#1436).
+        if (process.env.VSROCQ_TEST_OPAM) {
+            await runSuite("./launch/index", "");
+            await runSuite("./launch/index", "opam exec -- vsrocqtop");
+        }
     } catch (err) {
         console.error("Failed to run tests");
         process.exit(1);

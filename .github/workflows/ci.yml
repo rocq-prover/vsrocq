@@ -121,12 +121,14 @@ jobs:
       env:
         VSROCQPATH: ${{ env.vsrocqtop }}
         VSROCQARGS: "-bt"
+        VSROCQ_TEST_OPAM: 1
     - run: |
         eval $(opam env) && cd client && npm test
       if: runner.os != 'Linux'
       env:
         VSROCQPATH: ${{ env.vsrocqtop }}
         VSROCQARGS: "-bt"
+        VSROCQ_TEST_OPAM: 1
     - name: Language server init log
       if: failure()
       run: cat /tmp/vsrocq_init_log.* 2>/dev/null || echo "no init log was written"
