@@ -1,4 +1,5 @@
 import { exec, execFile } from "node:child_process";
+import { existsSync } from "node:fs";
 import { workspace } from "vscode";
 import { Disposable } from "vscode-languageclient";
 import { ServerOptions } from "vscode-languageclient/node";
@@ -25,8 +26,18 @@ export const parseRocqVersion = (output: string) => {
     return match ? match[1] : undefined;
 };
 
+// How to run vsrocqtop: an executable and the arguments that precede the
+// vsrocqtop ones, e.g. { exe: "opam", prefix: ["exec", "--", "vsrocqtop"] }.
+// Keeping them apart lets us use execFile/spawn without a shell, so that
+// executable paths may contain spaces.
+interface VsrocqtopCommand {
+    exe: string;
+    prefix: string[];
+}
+
 export default class VsRocqToolchainManager implements Disposable {
     private _vsrocqtopPath: string = "";
+    private _vsrocqtop: VsrocqtopCommand = { exe: "", prefix: [] };
     private _rocqVersion: string = "";
     private _versionFullOutput: string = "";
     private _rocqPath: string = "";
@@ -37,12 +48,15 @@ export default class VsRocqToolchainManager implements Disposable {
         Client.writeToVsrocqChannel("[Toolchain] Searching for vsrocqtop");
         return new Promise(
             (resolve, reject: (reason: ToolchainError) => void) => {
-                this.vsrocqtopCmd().then((vsrocqtopPath) => {
-                    if (vsrocqtopPath) {
+                this.vsrocqtopCmd().then((vsrocqtop) => {
+                    if (vsrocqtop) {
+                        this._vsrocqtop = vsrocqtop;
+                        this._vsrocqtopPath = [vsrocqtop.exe]
+                            .concat(vsrocqtop.prefix)
+                            .join(" ");
                         Client.writeToVsrocqChannel(
-                            "[Toolchain] Found path: " + vsrocqtopPath,
+                            "[Toolchain] Found path: " + this._vsrocqtopPath,
                         );
-                        this._vsrocqtopPath = vsrocqtopPath;
                         this.vsrocqtopWhere().then(
                             () => {
                                 resolve();
@@ -69,11 +83,10 @@ export default class VsRocqToolchainManager implements Disposable {
     public getServerConfiguration(): ServerOptions {
         const args = getConfigurationOption("args") as string[];
         const serverOptions: ServerOptions = {
-            command: `"${this._vsrocqtopPath}"`,
-            args,
+            command: this._vsrocqtop.exe,
+            args: this._vsrocqtop.prefix.concat(args),
             options: {
                 cwd: workspace.rootPath,
-                shell: true,
             },
         };
         return serverOptions;
@@ -95,13 +108,20 @@ export default class VsRocqToolchainManager implements Disposable {
         return this._versionFullOutput;
     }
 
-    private async vsrocqtopCmd(): Promise<string | undefined> {
-        const vsrocqtopPath = getConfigurationOption("path");
+    private async vsrocqtopCmd(): Promise<VsrocqtopCommand | undefined> {
+        const vsrocqtopPath = getConfigurationOption("path") as string;
         if (vsrocqtopPath) {
             Client.writeToVsrocqChannel(
                 "[Toolchain] Path set in user settings",
             );
-            return vsrocqtopPath;
+            // The setting is normally a file path (possibly with spaces), but
+            // it used to be run through a shell, so accept a command line like
+            // "opam exec -- vsrocqtop" when it does not name an existing file.
+            if (existsSync(vsrocqtopPath)) {
+                return { exe: vsrocqtopPath, prefix: [] };
+            }
+            const [exe, ...prefix] = vsrocqtopPath.trim().split(/\s+/);
+            return { exe, prefix };
         }
         const vsrocqtopWithOpam = await this.searchForVsrocqtopWithOpam();
         if (vsrocqtopWithOpam) {
@@ -110,17 +130,27 @@ export default class VsRocqToolchainManager implements Disposable {
         return await this.searchForVsrocqtop();
     }
 
-    private async searchForVsrocqtop(): Promise<string | undefined> {
+    private async searchForVsrocqtop(): Promise<VsrocqtopCommand | undefined> {
         const vsrocqtopPath = await which("vsrocqtop", { nothrow: true });
-        return vsrocqtopPath || undefined;
+        return vsrocqtopPath ? { exe: vsrocqtopPath, prefix: [] } : undefined;
     }
 
-    private async searchForVsrocqtopWithOpam(): Promise<string | undefined> {
-        return new Promise<string | undefined>((resolve) => {
+    private async searchForVsrocqtopWithOpam(): Promise<
+        VsrocqtopCommand | undefined
+    > {
+        return new Promise<VsrocqtopCommand | undefined>((resolve) => {
             exec(
                 "opam exec -- vsrocqtop -v",
                 { cwd: workspace.rootPath },
-                (error) => resolve(error ? undefined : "opam exec -- vsrocqtop"),
+                (error) =>
+                    resolve(
+                        error
+                            ? undefined
+                            : {
+                                  exe: "opam",
+                                  prefix: ["exec", "--", "vsrocqtop"],
+                              },
+                    ),
             );
         });
     }
@@ -156,19 +186,19 @@ export default class VsRocqToolchainManager implements Disposable {
                 };
 
                 execFile(
-                    this._vsrocqtopPath,
-                    options,
+                    this._vsrocqtop.exe,
+                    this._vsrocqtop.prefix.concat(options),
                     { cwd: workspace.rootPath },
                     (error, stdout, stderr1) => {
                         if (error) {
                             execFile(
-                                this._vsrocqtopPath,
-                                pre240options,
+                                this._vsrocqtop.exe,
+                                this._vsrocqtop.prefix.concat(pre240options),
                                 { cwd: workspace.rootPath },
                                 (error, stdout, stderr2) => {
                                     if (error) {
                                         onError(
-                                            `"${this._vsrocqtopPath}" ${options.join(" ")}\n${stderr1}\n\n${this._vsrocqtopPath}' ${pre240options.join(" ")}\n${stderr2}\n`,
+                                            `${this._vsrocqtopPath} ${options.join(" ")}\n${stderr1}\n\n${this._vsrocqtopPath} ${pre240options.join(" ")}\n${stderr2}\n`,
                                         );
                                     } else {
                                         onSuccess(stdout);
@@ -190,8 +220,8 @@ export default class VsRocqToolchainManager implements Disposable {
 
         return new Promise((resolve, reject: (reason: string) => void) => {
             execFile(
-                this._vsrocqtopPath,
-                options,
+                this._vsrocqtop.exe,
+                this._vsrocqtop.prefix.concat(options),
                 { cwd: workspace.rootPath },
                 (error, stdout, stderr) => {
                     if (error) {
@@ -203,9 +233,9 @@ export default class VsRocqToolchainManager implements Disposable {
                             this._rocqVersion = version;
                         } else {
                             Client.writeToVsrocqChannel(
-                                '[Toolchain] Could not find the Rocq version in the output of "' +
+                                "[Toolchain] Could not find the Rocq version in the output of " +
                                     this._vsrocqtopPath +
-                                    '" ' +
+                                    " " +
                                     options.join(" ") +
                                     ":\n" +
                                     stdout,

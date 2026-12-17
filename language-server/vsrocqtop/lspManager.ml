@@ -60,7 +60,7 @@ let create_server_info = ServerInfo.create
 
 let server_info = create_server_info
   ~name:"vsrocq-language-server"
-  ~version:"2.6.0"
+  ~version:"2.6.1"
   ()
 
 type lsp_event =
