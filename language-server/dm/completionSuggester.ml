@@ -388,15 +388,19 @@ let builtin_vernacs = lazy (
   List.map (fun b -> Builtin b) (commands @ sets @ unsets @ adds @ removes @ tests @ print_tables)
 )
 
-let get_completions options vs =
-  Vernacstate.unfreeze_full_state vs;
-  let lib_items = match vs.interp.lemmas with
-    | None -> []
-    | Some lemmas ->
-      let proof = Proof.data (lemmas |> Vernacstate.LemmaStack.with_top ~f:Declare.Proof.get) in
-      let env = Global.env () in
-      let sigma = proof.sigma in
-      let lemmas = get_lemmas sigma env in
-      List.map (fun item -> CompletionItems.Library item) (get_completion_lib_items env proof lemmas options)
+let get_completions (options : Settings.Completion.t) vs =
+  let lib_items =
+    if not options.enable then []
+    else begin
+      Vernacstate.unfreeze_full_state vs;
+      match vs.interp.lemmas with
+      | None -> []
+      | Some lemmas ->
+        let proof = Proof.data (lemmas |> Vernacstate.LemmaStack.with_top ~f:Declare.Proof.get) in
+        let env = Global.env () in
+        let sigma = proof.sigma in
+        let lemmas = get_lemmas sigma env in
+        List.map (fun item -> CompletionItems.Library item) (get_completion_lib_items env proof lemmas options)
+    end
   in
   (Lazy.force builtin_vernacs) @ lib_items
