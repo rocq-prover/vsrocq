@@ -395,6 +395,17 @@ let builtin_vernacs = lazy (
   List.map (fun b -> Builtin b) (commands @ sets @ unsets @ adds @ removes @ tests @ print_tables @ attribute_commands)
 )
 
+let builtin_tactics = lazy (
+  List.map (fun b -> CompletionItems.Builtin b) CompletionItems.BuiltinIndices.v.tactics
+)
+
+let is_in_ltac1_proof_mode (vs: Vernacstate.t) =
+  match vs.interp.lemmas with
+  | None -> false
+  | Some _ ->
+    Vernacstate.unfreeze_full_state vs;
+    Pvernac.proof_mode_to_string (Pvernac.get_default_proof_mode ()) = "Classic"
+
 let is_in_attributes document loc =
   match Document.find_sentence document loc with
   | None -> false
@@ -442,5 +453,6 @@ let get_completions doc pos (options : Settings.Completion.t) vs =
           List.map (fun item -> CompletionItems.Library item) (get_completion_lib_items env proof lemmas options)
       end
     in
-    (Lazy.force builtin_vernacs) @ lib_items
+    let tactics = if is_in_ltac1_proof_mode vs then Lazy.force builtin_tactics else [] in
+    tactics @ (Lazy.force builtin_vernacs) @ lib_items
   end

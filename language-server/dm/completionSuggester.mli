@@ -19,8 +19,12 @@ val is_in_attributes :
   Document.document ->
   int ->
   bool
-(** [is_in_attributes doc loc] is true when [loc] is inside a [#[...]] attribute
-    list, at a position where an attribute name can be completed. *)
+(** Whether [loc] is inside a [#[...]] attribute list, at a position where an attribute name can be completed. *)
+
+val is_in_ltac1_proof_mode :
+  Vernacstate.t ->
+  bool
+(** Whether [vs] is inside an open proof whose proof mode parses Ltac1 tactics. *)
 
 val get_completions :
   Document.document ->
