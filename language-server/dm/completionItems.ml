@@ -39,6 +39,29 @@ type builtin_syntax =
     }
 [@@deriving of_yojson]
 
+(*" Join stringified syntax tokens with a space.
+
+    Additionally there is a heuristic of not including empty strings and not
+    adding a space around " delimiters.
+*)
+let join_tokens (tokens: string list) : string =
+  let buf = Buffer.create 32 in
+  let add_space () = if Buffer.length buf > 0 then Buffer.add_char buf ' ' in
+  let rec loop in_quotes = function
+    | [] -> ()
+    | "" :: tokens -> loop in_quotes tokens
+    | "\"" :: tokens ->
+      if not in_quotes then add_space ();
+      Buffer.add_char buf '"';
+      loop (not in_quotes) tokens
+    | token :: tokens ->
+      if not in_quotes then add_space ();
+      Buffer.add_string buf token;
+      loop in_quotes tokens
+  in
+  loop false tokens;
+  Buffer.contents buf
+
 (* Pretty print of the builtin syntax item *)
 let rec pp_builtin_syntax (syntax: builtin_syntax) : string =
   match syntax with
@@ -62,7 +85,7 @@ let rec pp_builtin_syntax (syntax: builtin_syntax) : string =
         | (m, None) -> Printf.sprintf "{%d,}" m
       in
       let sep = Option.map (Printf.sprintf "[%s]") separator in
-      let children_str = String.concat " " (List.map pp_builtin_syntax children) in
+      let children_str = join_tokens (List.map pp_builtin_syntax children) in
       Printf.sprintf "(%s)%s%s" children_str (Option.default "" sep) quant
 
 (* Folds over a list by gathering a list while keeping track of an accumulator *)
@@ -92,7 +115,7 @@ let rec builtin_syntax_to_snippet (tabstop: int) (syntax: builtin_syntax) : int 
       (* build `min` times carrying on the tabstop *)
       let (next_tabstop, child_snippets) = fold_gather (fun tabstop _ ->
         let (next_tabstop, snippets) = fold_gather builtin_syntax_to_snippet tabstop children in
-        (next_tabstop, String.concat " " snippets)
+        (next_tabstop, join_tokens snippets)
       ) tabstop (List.init min Fun.id) in
       let repeat_snippet = String.concat (Option.default "" separator) child_snippets in
       (next_tabstop, repeat_snippet)
@@ -100,7 +123,7 @@ let rec builtin_syntax_to_snippet (tabstop: int) (syntax: builtin_syntax) : int 
 let builtin_syntax_list_to_snippet (syntax_list: builtin_syntax list) : string =
   let top = snd (fold_gather builtin_syntax_to_snippet 1 syntax_list) in
   (* we assume all grammars have an implicit "." at the end *)
-  String.concat " " (List.filter (fun s -> s <> "") top) ^ "."
+  join_tokens top ^ "."
 
 (* This is what is stored in the JSON index *)
 type builtin_item_raw = {
