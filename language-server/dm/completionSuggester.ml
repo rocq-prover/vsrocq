@@ -388,7 +388,7 @@ let builtin_vernacs = lazy (
   List.map (fun b -> Builtin b) (commands @ sets @ unsets @ adds @ removes @ tests @ print_tables)
 )
 
-let get_completions (options : Settings.Completion.t) vs =
+let get_completions doc pos (options : Settings.Completion.t) vs =
   let lib_items =
     if not options.enable then []
     else begin
