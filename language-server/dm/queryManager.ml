@@ -148,7 +148,7 @@ let hover ~printing document pos =
     match hover_of_sentence ~printing pattern opt with
     | Some _ as x -> x
     | None ->
-    match sentence.ast with
+    match sentence.ast.state with
     | Error _ -> None
     | Parsed ast ->
       match ast.classification with
@@ -288,9 +288,9 @@ let print ~printing ~vs ~pattern =
     Ok (pp_of_rocqpp @@ Pp.prlist_with_sep Pp.fnl (fun x -> x) (List.rev !output))
   | _ -> CErrors.user_err Pp.(str "Not a query: " ++ str command)
 
-let get_completions ~vs =
+let get_completions ~doc ~pos ~vs =
   let settings = ExecutionManager.get_options () in
-  CompletionSuggester.get_completions settings.completion_options vs
+  CompletionSuggester.get_completions doc pos settings.completion_options vs
 
 let printing_options ~printing ~vs =
   let _side_effect_needed_ = context_of_vernac_state ~printing vs in
@@ -357,6 +357,7 @@ let printing_options ~doc_id ~printing ~vs =
   ProverThread.try_run ~doc_id ~name:"printing_options" ~timeout (fun () -> printing_options ~printing ~vs) |>
   to_list
 
-let get_completions ~doc_id ~vs =
-  ProverThread.try_run ~doc_id ~name:"get_completions" ~timeout:0.5 (fun () -> get_completions ~vs) |>
+let get_completions ~doc ~pos ~vs =
+  ProverThread.try_run ~doc_id:(Document.id doc) ~name:"get_completions" ~timeout:0.5
+    (fun () -> get_completions ~doc ~pos ~vs) |>
   to_list

@@ -141,15 +141,15 @@ let code_line_locations = function
   | Document.Comment c -> Printf.sprintf "C %d %d %s" c.start c.stop c.content
 
 let code_line_tokens = function
-  | Document.Sentence ({ ast = Parsed { tokens } } as s) ->
+  | Document.Sentence ({ ast = { tokens; state = Parsed _ } } as s) ->
     Printf.sprintf "S %d [%s]" s.start (String.concat ~sep:" " (List.map tokens ~f:(fun (l, t) ->
       Printf.sprintf "%s@%s" (Tok.extract_string true t) (pp_loc_pair (l.Loc.bp, l.Loc.ep)))))
-  | Document.Sentence ({ ast = Error e } as s) -> Printf.sprintf "S %d error %s" s.start (pp_loc (fst e.msg))
+  | Document.Sentence ({ ast = { state = Error e; _ } } as s) -> Printf.sprintf "S %d error %s" s.start (pp_loc (fst e.msg))
   | Document.ParsingError e -> Printf.sprintf "E %d %s" e.start (pp_loc (fst e.msg))
   | Document.Comment c -> Printf.sprintf "C %d" c.start
 
 let code_line_ast doc = function
-  | Document.Sentence ({ ast = Parsed { ast } } as s) ->
+  | Document.Sentence ({ ast = { state = Parsed { ast }; _ } } as s) ->
     let shift = Document.ast_shift doc s.id in
     Some (Printf.sprintf "S %d ast %s" s.start (pp_loc (Option.map ast.CAst.loc ~f:(Loc.shift_loc shift shift))))
   | _ -> None

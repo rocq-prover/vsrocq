@@ -102,6 +102,28 @@ let builtin_syntax_list_to_snippet (syntax_list: builtin_syntax list) : string =
   (* we assume all grammars have an implicit "." at the end *)
   String.concat " " (List.filter (fun s -> s <> "") top) ^ "."
 
+(* Attributes are inserted inside [#[...]], so they are not followed by a
+   ".". They also have different spacing between syntax nodes. *)
+let attribute_syntax_list_to_snippet (syntax_list: builtin_syntax list) : string =
+  let pieces =
+    List.filter (fun s -> s <> "")
+      (snd (fold_gather builtin_syntax_to_snippet 1 syntax_list))
+  in
+  let rec join acc = function
+    | [] -> acc
+    | ("(" :: ")" :: rest) -> join acc rest
+    | ("," :: ")" :: rest) -> join acc (")" :: rest)
+    | x :: ((y :: _) as rest) ->
+      let space = match x, y with
+        | ("(" | "[" | "#["), _ -> false
+        | _, (")" | "]" | "," | "." | "(") -> false
+        | _ -> true
+      in
+      join (acc ^ x ^ (if space then " " else "")) rest
+    | [x] -> acc ^ x
+  in
+  join "" pieces
+
 (* This is what is stored in the JSON index *)
 type builtin_item_raw = {
   (* documentation file where this builtin is documented *)
@@ -119,6 +141,7 @@ type builtin_item_kind =
   | Flag
   | Option
   | Table
+  | Attribute
 
 (* We extend the raw item with additional computed fields *)
 type builtin_item = {
@@ -145,11 +168,15 @@ let documentation_url_of_item (item: builtin_item_raw) : string =
   Printf.sprintf "https://rocq-prover.org/doc/%s/refman/%s.html#%s" doc_version item.documentation_path item.documentation_anchor
 
 let promote_builtin_raw (raw: builtin_item_raw) (label: string) (kind: builtin_item_kind) : builtin_item =
+  let snippet = match kind with
+    | Attribute -> attribute_syntax_list_to_snippet raw.syntax
+    | Command | Flag | Option | Table -> builtin_syntax_list_to_snippet raw.syntax
+  in
   {
     raw;
     label;
     kind;
-    snippet = builtin_syntax_list_to_snippet raw.syntax;
+    snippet;
     documentation_url = documentation_url_of_item raw;
   }
 
@@ -161,6 +188,7 @@ module BuiltinIndices = struct
     flags: builtin_index;
     options: builtin_index;
     tables: builtin_index;
+    attributes: builtin_index;
   }
 
   let load_builtin_index (kind: builtin_item_kind) (json_str: string) : builtin_index =
@@ -177,6 +205,7 @@ module BuiltinIndices = struct
     flags = load_builtin_index Flag [%blob "indices/9.3/flagindex.json"];
     options = load_builtin_index Option [%blob "indices/9.3/optindex.json"];
     tables = load_builtin_index Table [%blob "indices/9.3/tableindex.json"];
+    attributes = load_builtin_index Attribute [%blob "indices/9.3/attrindex.json"];
   }
   [%%else]
   (* For version for which we do not have JSON indices, we load the v9.3 indices. *)
@@ -188,6 +217,7 @@ module BuiltinIndices = struct
     flags = load_builtin_index Flag [%blob "indices/9.3/flagindex.json"];
     options = load_builtin_index Option [%blob "indices/9.3/optindex.json"];
     tables = load_builtin_index Table [%blob "indices/9.3/tableindex.json"];
+    attributes = load_builtin_index Attribute [%blob "indices/9.3/attrindex.json"];
   }
   [%%endif]
 end

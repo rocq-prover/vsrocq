@@ -63,8 +63,6 @@ type parsed_ast = {
       marshalled to the worker process, so the worker reruns synterp on
       [raw_ast]. *)
   classification: Vernacextend.vernac_classification;
-  tokens: (Loc.t * Tok.t) list
-  (** The token ranges are absolute to the entire document *)
 }
 
 type parsing_error = {
@@ -91,6 +89,12 @@ type sentence_state =
   | Error of parsing_error
   | Parsed of parsed_ast
 
+type sentence_syntax = {
+  tokens: (Loc.t * Tok.t) list;
+  (** The token ranges are absolute to the entire document *)
+  state: sentence_state;
+}
+
 (* Example:                        *)
 (* "  Check 3. "                    *)
 (* ^  ^       ^---- end            *)
@@ -103,7 +107,7 @@ type sentence = {
   synterp_state : Vernacstate.Synterp.t; (* synterp state after this sentence's synterp phase *)
   scheduler_state_before : Scheduler.state;
   scheduler_state_after : Scheduler.state;
-  ast : sentence_state;
+  ast : sentence_syntax;
   ast_shift : int; (* how far the sentence moved since [ast] was parsed; the
                       locations inside [ast] are behind by this amount *)
   id : sentence_id;
