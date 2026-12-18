@@ -94,8 +94,17 @@ module ProofJob = struct
     terminator_id : sentence_id;
   }
 
+  (* The states are made shallow, as the STM does for its workers: some of
+     their summaries cannot be marshalled (e.g. the ones declared by
+     [Summary.local_ref]) *)
   let marshallable job =
-    { job with tasks = List.map (fun task -> { task with ast = None }) job.tasks }
+    let initial_vernac_state = Vernacstate.Stm.make_shallow job.initial_vernac_state in
+    let shallow_synterp synterp =
+      (Vernacstate.Stm.make_shallow { initial_vernac_state with synterp }).synterp in
+    { job with
+      initial_vernac_state;
+      tasks = List.map (fun task ->
+        { task with ast = None; synterp = shallow_synterp task.synterp }) job.tasks }
 
   let name = "proof"
   let binary_name = "vsrocqtop_proof_worker.opt"
@@ -432,7 +441,9 @@ let worker_ensure_proof_is_over vs send_back terminator_id =
         let loc = Loc.get_loc info in
         let qf = Result.value ~default:[] @@ Quickfix.from_exception e in
         let msg = CErrors.iprint (e, info) in
-        let status = error loc (Some qf) msg vs in
+        (* The state is not sent: the master keeps its own for the Qed, and
+           the state of the worker may not be marshallable *)
+        let status = error_no_resiliency loc (Some qf) msg in
         send_back (ProofJob.UpdateExecStatus (terminator_id,status))
 
 let worker_main { ProofJob.tasks; initial_vernac_state = vs; doc_id; terminator_id } ~send_back =
@@ -653,6 +664,14 @@ let invalidate st id =
   st
 
 let get_initial_vernac_state st = st.initial
+
+module Internal = struct
+
+  let marshal_proof_job vs =
+    let job = { ProofJob.tasks = []; initial_vernac_state = vs; doc_id = 0; terminator_id = Stateid.dummy } in
+    Marshal.to_bytes (ProofJob.marshallable job) []
+
+end
 
 module ProofWorkerProcess = struct
   type options = ProofWorker.options
