@@ -388,15 +388,48 @@ let builtin_vernacs = lazy (
   List.map (fun b -> Builtin b) (commands @ sets @ unsets @ adds @ removes @ tests @ print_tables)
 )
 
+let is_in_attributes document loc =
+  match Document.find_sentence document loc with
+  | None -> false
+  | Some sentence ->
+    let rec scan in_attr parens = function
+      | [] -> in_attr && parens = 0
+      | (Loc.{ bp; ep }, tok) :: rest ->
+        if ep <= loc then
+          match tok with
+          | Tok.KEYWORD "#[" -> scan true 0 rest
+          | Tok.KEYWORD "]" when in_attr -> scan false parens rest
+          (* We do not want to give completions inside attribute parameters, like warn()` *)
+          | Tok.KEYWORD "(" when in_attr -> scan in_attr (parens + 1) rest
+          | Tok.KEYWORD ")" when in_attr -> scan in_attr (max 0 (parens - 1)) rest
+          | _ -> scan in_attr parens rest
+        else if bp < loc then
+          (* The cursor sits strictly inside this token. Completing an attribute
+             name is valid only while typing an identifier, not inside a string
+             or punctuation. *)
+          (match tok with
+           | Tok.IDENT _ | Tok.FIELD _ -> in_attr && parens = 0
+           | _ -> false)
+        else
+          (* The cursor is before (or at the start of) this token. *)
+          in_attr && parens = 0
+    in
+    scan false 0 sentence.ast.tokens
+
 let get_completions doc pos options vs =
-  Vernacstate.unfreeze_full_state vs;
-  let lib_items = match vs.interp.lemmas with
-    | None -> []
-    | Some lemmas ->
-      let proof = Proof.data (lemmas |> Vernacstate.LemmaStack.with_top ~f:Declare.Proof.get) in
-      let env = Global.env () in
-      let sigma = proof.sigma in
-      let lemmas = get_lemmas sigma env in
-      List.map (fun item -> CompletionItems.Library item) (get_completion_lib_items env proof lemmas options)
-  in
-  (Lazy.force builtin_vernacs) @ lib_items
+  let loc = RawDocument.loc_of_position (Document.raw_document doc) pos in
+  if is_in_attributes doc loc then
+    List.map (fun b -> CompletionItems.Builtin b) CompletionItems.BuiltinIndices.v.attributes
+  else begin
+    Vernacstate.unfreeze_full_state vs;
+    let lib_items = match vs.interp.lemmas with
+      | None -> []
+      | Some lemmas ->
+        let proof = Proof.data (lemmas |> Vernacstate.LemmaStack.with_top ~f:Declare.Proof.get) in
+        let env = Global.env () in
+        let sigma = proof.sigma in
+        let lemmas = get_lemmas sigma env in
+        List.map (fun item -> CompletionItems.Library item) (get_completion_lib_items env proof lemmas options)
+    in
+    (Lazy.force builtin_vernacs) @ lib_items
+  end
