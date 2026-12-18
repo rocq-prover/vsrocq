@@ -517,12 +517,14 @@ let rocqtopStepForward params =
                 | Dm.CompletionItems.Command -> "Command"
                 | Dm.CompletionItems.Flag -> "Flag"
                 | Dm.CompletionItems.Option -> "Option"
-                | Dm.CompletionItems.Table -> "Table")
+                | Dm.CompletionItems.Table -> "Table"
+                | Dm.CompletionItems.Attribute -> "Attribute")
         ~kind:(match item.kind with
                | Dm.CompletionItems.Command -> CompletionItemKind.Method
                | Dm.CompletionItems.Flag -> CompletionItemKind.Constant
                | Dm.CompletionItems.Option -> CompletionItemKind.Property
-               | Dm.CompletionItems.Table -> CompletionItemKind.Field)
+               | Dm.CompletionItems.Table -> CompletionItemKind.Field
+               | Dm.CompletionItems.Attribute -> CompletionItemKind.Enum)
         ~documentation:(`MarkupContent {
           kind = MarkupKind.Markdown;
           value = Printf.sprintf "%s\n\n[See full docs](%s)" item.raw.documentation item.documentation_url})
