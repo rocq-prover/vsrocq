@@ -52,3 +52,26 @@ let%test_unit "completion on constructor attribute is attribute completion" =
 
 let%test_unit "completion on record field attribute is attribute completion" =
   [%test_eq: bool] (in_attributes "Record r := { #[canonical▮] f : nat }.") true
+
+let completions text =
+  let text, pos = cursor_text_and_pos text in
+  let st, init_events = em_init_test_doc ~text in
+  let st = handle_dm_events Sel.Todo.(add init_events (DocumentManager.interpret_to_end ())) st in
+  DocumentManager.get_completions st pos
+
+let has_a_tactic_item items =
+  List.exists items ~f:(function
+    | CompletionItems.Builtin { kind = CompletionItems.Tactic; _ } -> true
+    | _ -> false)
+
+let%test_unit "no tactics outside of a proof" =
+  let items = completions "Definition x := 1. ▮" in
+  [%test_eq: bool] (has_a_tactic_item items) false
+
+let%test_unit "no tactics in a non-ltac1 proof mode" =
+  let items = completions "Set Default Proof Mode \"Noedit\". Lemma x : True. Proof. ▮" in
+  [%test_eq: bool] (has_a_tactic_item items) false
+
+let%test_unit "tactics in ltac1 proof mode" =
+  let items = completions "Set Default Proof Mode \"Classic\". Lemma x : True. Proof. ▮" in
+  [%test_eq: bool] (has_a_tactic_item items) true
