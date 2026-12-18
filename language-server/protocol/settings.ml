@@ -32,10 +32,10 @@ let invalid_value expected json =
 
 module DelegationMode = struct
 
-type t = 
+type t =
   | None
-  | Skip 
-  | Delegate 
+  | Skip
+  | Delegate
 
 let yojson_of_t = function
 | None -> `String "None"
@@ -53,10 +53,10 @@ end
 module Mode = struct
 
   type t =
-  | Continuous 
+  | Continuous
   | Manual
   [@@deriving yojson]
-    
+
   let yojson_of_t = function
   | Manual -> `Int 0
   | Continuous -> `Int 1
@@ -158,17 +158,19 @@ module Goals = struct
   end
 
   module PrettyPrint = struct
-    
-    type t = String | Pp
+
+    type t = String | Pp | Structured
 
     let t_of_yojson = function
     | `String "String" -> String
     | `String "Pp" -> Pp
-    | json -> invalid_value "\"String\" or \"Pp\"" json
+    | `String "Structured" -> Structured
+    | json -> invalid_value "\"Structured\" or \"String\" or \"Pp\"" json
 
     let yojson_of_t = function
     | String -> `String "String"
     | Pp -> `String "Pp"
+    | Structured -> `String "Structured"
 
   end
 
@@ -183,22 +185,22 @@ module Goals = struct
 end
 
 module Completion = struct
-  
+
   module RankingAlgoritm = struct
 
-    type t = 
+    type t =
     | SplitTypeIntersection
     | StructuredSplitUnification
-  
-    let yojson_of_t = function  
+
+    let yojson_of_t = function
     | SplitTypeIntersection -> `Int 0
     | StructuredSplitUnification -> `Int 1
-  
+
     let t_of_yojson = function
     | `Int 0 -> SplitTypeIntersection
     | `Int 1 -> StructuredSplitUnification
     | json -> invalid_value "0 (SplitTypeIntersection) or 1 (StructuredSplitUnification)" json
-  
+
   end
 
   type t = {
