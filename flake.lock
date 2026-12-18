@@ -44,17 +44,17 @@
         ]
       },
       "locked": {
-        "lastModified": 1792143258,
-        "narHash": "sha256-mIHUMIQNkfQYBKcrw5q9FFeGEbNH3eYQx6Pi0rqH0RE=",
+        "lastModified": 1793011328,
+        "narHash": "sha256-8P33pr8mWgVa6lU5AERUEtJ0pQObXuTQMo/tixOL/ho=",
         "owner": "rocq-prover",
         "repo": "rocq",
-        "rev": "00ed9de9ed67e449ae8e85c225c7064c7492f70e",
+        "rev": "08bbf17181a06d796e9956faa1c1185da70cf9da",
         "type": "github"
       },
       "original": {
         "owner": "rocq-prover",
         "repo": "rocq",
-        "rev": "00ed9de9ed67e449ae8e85c225c7064c7492f70e",
+        "rev": "08bbf17181a06d796e9956faa1c1185da70cf9da",
         "type": "github"
       }
     },
