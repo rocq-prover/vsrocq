@@ -148,7 +148,7 @@ let hover ~printing document pos =
     match hover_of_sentence ~printing pattern opt with
     | Some _ as x -> x
     | None ->
-    match sentence.ast with
+    match sentence.ast.state with
     | Error _ -> None
     | Parsed ast ->
       match ast.classification with
