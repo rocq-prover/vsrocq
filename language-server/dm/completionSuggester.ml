@@ -388,7 +388,7 @@ let builtin_vernacs = lazy (
   List.map (fun b -> Builtin b) (commands @ sets @ unsets @ adds @ removes @ tests @ print_tables)
 )
 
-let get_completions options vs =
+let get_completions doc pos options vs =
   Vernacstate.unfreeze_full_state vs;
   let lib_items = match vs.interp.lemmas with
     | None -> []
