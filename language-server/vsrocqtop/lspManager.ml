@@ -510,26 +510,39 @@ let rocqtopStepForward params =
         ?filterText:(if label == insertText then None else Some (insertText))
         ()
     | Dm.CompletionItems.Builtin item ->
-      CompletionItem.create
-        ~label:item.label
-        ~textEdit:(`TextEdit (TextEdit.create ~newText:item.snippet ~range:line_range))
-        ~detail:(match item.kind with
-                | Dm.CompletionItems.Command -> "Command"
-                | Dm.CompletionItems.Flag -> "Flag"
-                | Dm.CompletionItems.Option -> "Option"
-                | Dm.CompletionItems.Table -> "Table"
-                | Dm.CompletionItems.Attribute -> "Attribute")
-        ~kind:(match item.kind with
-               | Dm.CompletionItems.Command -> CompletionItemKind.Method
-               | Dm.CompletionItems.Flag -> CompletionItemKind.Constant
-               | Dm.CompletionItems.Option -> CompletionItemKind.Property
-               | Dm.CompletionItems.Table -> CompletionItemKind.Field
-               | Dm.CompletionItems.Attribute -> CompletionItemKind.Enum)
-        ~documentation:(`MarkupContent {
-          kind = MarkupKind.Markdown;
-          value = Printf.sprintf "%s\n\n[See full docs](%s)" item.raw.documentation item.documentation_url})
-        ~insertTextFormat:InsertTextFormat.Snippet
-        ()
+      let detail = match item.kind with
+        | Dm.CompletionItems.Command -> "Command"
+        | Dm.CompletionItems.Flag -> "Flag"
+        | Dm.CompletionItems.Option -> "Option"
+        | Dm.CompletionItems.Table -> "Table"
+        | Dm.CompletionItems.Attribute -> "Attribute"
+      in
+      let kind = match item.kind with
+        | Dm.CompletionItems.Command -> CompletionItemKind.Method
+        | Dm.CompletionItems.Flag -> CompletionItemKind.Constant
+        | Dm.CompletionItems.Option -> CompletionItemKind.Property
+        | Dm.CompletionItems.Table -> CompletionItemKind.Field
+        | Dm.CompletionItems.Attribute -> CompletionItemKind.Enum
+      in
+      let documentation = `MarkupContent (MarkupContent.create
+        ~kind:MarkupKind.Markdown
+        ~value:(Printf.sprintf "%s\n\n[See full docs](%s)" item.raw.documentation item.documentation_url)) in
+      (match item.kind with
+       | Dm.CompletionItems.Attribute ->
+         CompletionItem.create
+           ~label:item.label
+           ~insertText:item.snippet
+           ~detail ~kind ~documentation
+           ~insertTextFormat:InsertTextFormat.Snippet
+           ()
+       | Dm.CompletionItems.Command | Dm.CompletionItems.Flag
+       | Dm.CompletionItems.Option | Dm.CompletionItems.Table ->
+         CompletionItem.create
+           ~label:item.label
+           ~textEdit:(`TextEdit (TextEdit.create ~newText:item.snippet ~range:line_range))
+           ~detail ~kind ~documentation
+           ~insertTextFormat:InsertTextFormat.Snippet
+           ())
 
 let textDocumentCompletion params =
   let return_completion ~isIncomplete ~items =
