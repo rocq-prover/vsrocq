@@ -142,6 +142,7 @@ type builtin_item_kind =
   | Option
   | Table
   | Attribute
+  | Tactic
 
 (* We extend the raw item with additional computed fields *)
 type builtin_item = {
@@ -170,7 +171,7 @@ let documentation_url_of_item (item: builtin_item_raw) : string =
 let promote_builtin_raw (raw: builtin_item_raw) (label: string) (kind: builtin_item_kind) : builtin_item =
   let snippet = match kind with
     | Attribute -> attribute_syntax_list_to_snippet raw.syntax
-    | Command | Flag | Option | Table -> builtin_syntax_list_to_snippet raw.syntax
+    | Command | Flag | Option | Table | Tactic -> builtin_syntax_list_to_snippet raw.syntax
   in
   {
     raw;
@@ -189,6 +190,7 @@ module BuiltinIndices = struct
     options: builtin_index;
     tables: builtin_index;
     attributes: builtin_index;
+    tactics: builtin_index;
   }
 
   let load_builtin_index (kind: builtin_item_kind) (json_str: string) : builtin_index =
@@ -206,6 +208,7 @@ module BuiltinIndices = struct
     options = load_builtin_index Option [%blob "indices/9.3/optindex.json"];
     tables = load_builtin_index Table [%blob "indices/9.3/tableindex.json"];
     attributes = load_builtin_index Attribute [%blob "indices/9.3/attrindex.json"];
+    tactics = load_builtin_index Tactic [%blob "indices/9.3/tacnindex.json"];
   }
   [%%else]
   (* For version for which we do not have JSON indices, we load the v9.3 indices. *)
@@ -218,6 +221,7 @@ module BuiltinIndices = struct
     options = load_builtin_index Option [%blob "indices/9.3/optindex.json"];
     tables = load_builtin_index Table [%blob "indices/9.3/tableindex.json"];
     attributes = load_builtin_index Attribute [%blob "indices/9.3/attrindex.json"];
+    tactics = load_builtin_index Tactic [%blob "indices/9.3/tacnindex.json"];
   }
   [%%endif]
 end
