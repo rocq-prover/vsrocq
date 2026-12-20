@@ -404,7 +404,7 @@ let is_in_ltac1_proof_mode (vs: Vernacstate.t) =
   | None -> false
   | Some _ ->
     Vernacstate.unfreeze_full_state vs;
-    Pvernac.proof_mode_to_string (Pvernac.get_default_proof_mode ()) = "Classic"
+    Pvernac.proof_mode_to_string (Synterp.get_default_proof_mode ()) = "Classic"
 
 let is_in_attributes document loc =
   match Document.find_sentence document loc with
