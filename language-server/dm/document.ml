@@ -166,7 +166,7 @@ let tokens_of_sentence (sentence: sentence) =
   | Parsed { tokens } -> tokens
 
 let token_at_loc sentence loc =
-  let contains (Loc.{ bp; ep }) = bp <= loc && loc <= ep in
+  let contains (Loc.{ bp; ep }) = bp <= loc && loc < ep in
   List.find_opt (fun (token_loc, _) -> contains token_loc) (tokens_of_sentence sentence) |> Option.map snd
 
 let ast_shift document id =
