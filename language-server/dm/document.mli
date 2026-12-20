@@ -137,6 +137,11 @@ val tokens_of_sentence : sentence -> (Loc.t * Tok.t) list
 val token_at_loc : sentence -> int -> Tok.t option
 (** [token_at_loc sentence loc] returns the token at the given location in the sentence, if any *)
 
+val qualid_at_loc : sentence -> int -> string option
+(** [qualid_at_loc sentence loc] returns the identifier under [loc]. Cursor on [.add]
+    in `Nat.add` gives `Nat.add` while cursor on `Nat` gives `Nat`.
+    Returns [None] for non-identifier tokens. *)
+
 val find_sentence : document -> int -> sentence option
 (** [find_sentence doc loc] finds the sentence containing the loc *)
 
