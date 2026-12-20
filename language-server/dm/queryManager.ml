@@ -120,8 +120,13 @@ let hover_of_sentence ~printing pattern = function
         log.debug (fun () -> Printf.sprintf "hover on %s failed, showing nothing: %s" pattern (Pp.string_of_ppcmds (CErrors.iprint (e, info))));
         None
 
-let builtin_hover raw loc =
-  match CompletionItems.builtin_item_at ~text:(RawDocument.text raw) ~loc with
+let builtin_hover document loc =
+  let tokens =
+    match Document.find_sentence document loc with
+    | None -> []
+    | Some sentence -> Document.tokens_of_sentence sentence
+  in
+  match CompletionItems.builtin_item_at ~tokens ~loc with
   | None -> None
   | Some item ->
     Some (Lsp.Types.MarkupContent.create
@@ -168,7 +173,7 @@ let hover ~printing document pos =
     in
     match rocq_hover with
     | Some _ -> rocq_hover
-    | None -> builtin_hover raw loc
+    | None -> builtin_hover document loc
 
 (* Within a list of tokens, find all that are identifiers whose name is `ident` *)
 let find_all_ident (tokens: (Loc.t * Tok.t) list) (ident: string) : Loc.t list =

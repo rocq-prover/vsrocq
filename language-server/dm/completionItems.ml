@@ -305,65 +305,82 @@ let is_ident_char c =
   | 'a'..'z' | 'A'..'Z' | '0'..'9' | '_' | '\'' -> true
   | _ -> false
 
-(* Finds the builtin whose label covers the word under [loc]. A label covers
-   the word when it occurs in the text with word boundaries and its span
-   contains the word: so hovering `Proof` in `Set Default Proof Mode` finds
-   `Set Default Proof Mode` rather than the `Proof` command, and hovering
-   `Language` in `Extraction Language` finds the multi-word command. The
-   longest covering label wins. Labels with parenthesized suffixes also match
-   by their leading identifier, so `#[universes]` finds
+let strip_spaces s =
+  let buf = Buffer.create (String.length s) in
+  String.iter (fun c -> if c <> ' ' && c <> '\t' then Buffer.add_char buf c) s;
+  Buffer.contents buf
+
+(* Finds the builtin whose label matches the tokens covering the token under
+   [loc]. Tokens are compared whitespace-insensitively, so multi-word commands
+   match across several tokens (hovering `Proof` in `Set Default Proof Mode`
+   finds `Set Default Proof Mode`, not the `Proof` command) and parenthesized
+   labels like `universes(polymorphic)` match the corresponding token sequence.
+   Among matching labels the longest wins. Labels with parenthesized suffixes
+   also match by their leading identifier, so `#[universes]` finds
    `universes(polymorphic)`; a plain label like `exact` wins over
    `exact (ssreflect)`. *)
-let builtin_item_at ~text ~loc : builtin_item option =
-  let len = String.length text in
-  let loc = max 0 (min loc len) in
-  let word_start = ref loc in
-  while !word_start > 0 && is_ident_char text.[!word_start - 1] do decr word_start done;
-  let word_start = !word_start in
-  let word_end = ref loc in
-  while !word_end < len && is_ident_char text.[!word_end] do incr word_end done;
-  let word_end = !word_end in
-  let word = String.sub text word_start (word_end - word_start) in
-  let leading_ident label =
-    let n = String.length label in
-    let rec loop i = if i < n && is_ident_char label.[i] then loop (i + 1) else i in
-    String.sub label 0 (loop 0)
+let builtin_item_at ~tokens ~loc : builtin_item option =
+  let tokens =
+    List.filter_map (fun (token_loc, tok) ->
+      let text = Tok.extract_string false tok in
+      if text = "" then None else Some (token_loc, text)) tokens
+    |> Array.of_list
   in
-  let boundary_before i = i <= 0 || not (is_ident_char text.[i - 1]) in
-  let boundary_after i = i >= len || not (is_ident_char text.[i]) in
-  let covers_word label =
-    let n = String.length label in
-    n >= word_end - word_start &&
-    let is_match start =
-      start >= 0 && start + n <= len
-      && String.sub text start n = label
-      && boundary_before start && boundary_after (start + n)
+  let n_tokens = Array.length tokens in
+  let contains (Loc.{ bp; ep }) = bp <= loc && loc <= ep in
+  let rec find_hovered i =
+    if i >= n_tokens then None
+    else if contains (fst tokens.(i)) then Some i
+    else find_hovered (i + 1)
+  in
+  let token_text i = strip_spaces (snd tokens.(i)) in
+  match find_hovered 0 with
+  | None -> None
+  | Some hovered ->
+    let hovered_word = token_text hovered in
+    let leading_ident label =
+      let n = String.length label in
+      let rec loop i = if i < n && is_ident_char label.[i] then loop (i + 1) else i in
+      String.sub label 0 (loop 0)
     in
-    let start_min = max 0 (word_end - n) in
-    let rec try_start s =
-      if s > word_start then false
-      else if is_match s then true
-      else try_start (s + 1)
+    let matches_label label =
+      let target = strip_spaces label in
+      let target_len = String.length target in
+      let rec forward i acc =
+        if String.length acc > target_len || i >= n_tokens then false
+        else
+          let acc = acc ^ token_text i in
+          if i >= hovered && acc = target then true
+          else if String.length acc > target_len then false
+          else if i >= hovered && acc <> String.sub target 0 (String.length acc) then false
+          else forward (i + 1) acc
+      in
+      let rec backward start acc =
+        let acc = token_text start ^ acc in
+        if String.length acc > target_len then false
+        else if forward start "" then true
+        else if start = 0 then false
+        else backward (start - 1) acc
+      in
+      backward hovered ""
     in
-    try_start start_min
-  in
-  let match_score (item : builtin_item) : (int * int) option =
-    let label = item.label in
-    let n = String.length label in
-    if covers_word label then Some (0, -n)
-    else if leading_ident label = word then Some (1, n)
-    else None
-  in
-  all_builtin_completion_items ()
-  |> List.filter_map (fun item ->
-    Option.map (fun score -> item, score) (match_score item))
-  |> List.sort (fun (a, (group_a, len_a)) (b, (group_b, len_b)) ->
-    let by_group = Int.compare group_a group_b in
-    if by_group <> 0 then by_group else
-    let by_length = Int.compare len_a len_b in
-    if by_length <> 0 then by_length else
-    Int.compare (builtin_kind_priority a.kind) (builtin_kind_priority b.kind))
-  |> function [] -> None | (item, _) :: _ -> Some item
+    let match_score (item : builtin_item) : (int * int) option =
+      let label = item.label in
+      let n = String.length (strip_spaces label) in
+      if matches_label label then Some (0, -n)
+      else if leading_ident label = hovered_word then Some (1, n)
+      else None
+    in
+    all_builtin_completion_items ()
+    |> List.filter_map (fun item ->
+      Option.map (fun score -> item, score) (match_score item))
+    |> List.sort (fun (a, (group_a, len_a)) (b, (group_b, len_b)) ->
+      let by_group = Int.compare group_a group_b in
+      if by_group <> 0 then by_group else
+      let by_length = Int.compare len_a len_b in
+      if by_length <> 0 then by_length else
+      Int.compare (builtin_kind_priority a.kind) (builtin_kind_priority b.kind))
+    |> function [] -> None | (item, _) :: _ -> Some item
 
 let builtin_hover_markdown (item : builtin_item) : string =
   let header = Printf.sprintf "**%s** `%s`" (builtin_kind_name item.kind) item.label in
