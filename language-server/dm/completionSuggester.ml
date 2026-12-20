@@ -359,8 +359,20 @@ let is_in_ltac1_proof_mode (vs: Vernacstate.t) =
     Vernacstate.unfreeze_full_state vs;
     Pvernac.proof_mode_to_string (Pvernac.get_default_proof_mode ()) = "Classic"
 
-let is_in_attributes document loc =
+(* [Document.find_sentence] uses half-open ranges, but a completion cursor can sit
+   just after the last character of the sentence being typed (for example at EOF
+   of an unclosed attribute list). In that case the caret belongs to the
+   sentence that ends at [loc]. *)
+let sentence_at_completion_cursor document loc =
   match Document.find_sentence document loc with
+  | Some sentence -> Some sentence
+  | None ->
+    match Document.find_sentence_before document loc with
+    | Some sentence when sentence.Document.stop = loc -> Some sentence
+    | _ -> None
+
+let is_in_attributes document loc =
+  match sentence_at_completion_cursor document loc with
   | None -> false
   | Some sentence ->
     let rec scan in_attr parens = function

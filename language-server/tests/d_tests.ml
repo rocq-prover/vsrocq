@@ -321,3 +321,27 @@ let%test_unit "document: token_at_loc uses half-open token ranges" =
   [%test_eq: string option] (Some ".add") (token_at 9);
   [%test_eq: string option] (Some ".") (token_at 13);
   [%test_eq: string option] None (token_at 5)
+
+let%test_unit "document: qualid_at_loc returns a qualified name from its field tokens" =
+  let Document.{ parsed_document } = init_and_parse_test_doc () ~text:"Check Nat.add. Check A.B.c." in
+  let s1 = List.nth_exn (Document.sentences_sorted_by_loc parsed_document) 0 in
+  let s2 = List.nth_exn (Document.sentences_sorted_by_loc parsed_document) 1 in
+  [%test_eq: string option] (Some "Nat") (Document.qualid_at_loc s1 6);
+  [%test_eq: string option] (Some "Nat.add") (Document.qualid_at_loc s1 10);
+  [%test_eq: string option] (Some "A") (Document.qualid_at_loc s2 21);
+  [%test_eq: string option] (Some "A.B") (Document.qualid_at_loc s2 23);
+  [%test_eq: string option] (Some "A.B.c") (Document.qualid_at_loc s2 25);
+  [%test_eq: string option] None (Document.qualid_at_loc s1 13)
+
+let%test_unit "document: find_sentence uses a half-open range" =
+  let Document.{ parsed_document } = init_and_parse_test_doc () ~text:"Check nat. Check bool." in
+  let sentences = Document.sentences_sorted_by_loc parsed_document in
+  let s1 = List.nth_exn sentences 0 in
+  let s2 = List.nth_exn sentences 1 in
+  let find loc = Option.map ~f:(fun (s : Document.sentence) -> Stateid.to_int s.id) (Document.find_sentence parsed_document loc) in
+  [%test_eq: int option] (Some (Stateid.to_int s1.id)) (find 0);
+  [%test_eq: int option] (Some (Stateid.to_int s1.id)) (find (s1.stop - 1));
+  [%test_eq: int option] None (find s1.stop);
+  [%test_eq: int option] (Some (Stateid.to_int s2.id)) (find s2.start);
+  [%test_eq: int option] (Some (Stateid.to_int s2.id)) (find (s2.stop - 1));
+  [%test_eq: int option] None (find s2.stop)

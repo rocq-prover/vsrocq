@@ -70,3 +70,4 @@ let%test_unit "line_nonwhitespace_start" =
   [%test_eq: int] (test 1).Position.character 1;
   [%test_eq: int] (test 2).Position.line 2;
   [%test_eq: int] (test 2).Position.character 3
+

@@ -139,10 +139,18 @@ val tokens_of_sentence : sentence -> (Loc.t * Tok.t) list
 (** [tokens_of_sentence sentence] returns the list of tokens for the given sentence *)
 
 val token_at_loc : sentence -> int -> Tok.t option
-(** [token_at_loc sentence loc] returns the token at the given location in the sentence, if any *)
+(** [token_at_loc sentence loc] returns the token whose half-open range
+    contains [loc], if any *)
+
+val qualid_at_loc : sentence -> int -> string option
+(** [qualid_at_loc sentence loc] returns the identifier under [loc]. On a
+    [FIELD] token, the preceding contiguous identifier/field tokens are
+    prepended, so hovering [.add] in [Nat.add] gives [Nat.add] while hovering
+    [Nat] gives [Nat]. Returns [None] for non-identifier tokens. *)
 
 val find_sentence : document -> int -> sentence option
-(** [find_sentence doc loc] finds the sentence containing the loc *)
+(** [find_sentence doc loc] finds the sentence containing the loc. The range is
+    half-open: [sentence.start <= loc < sentence.stop]. *)
 
 val find_sentence_at_pos : document -> Position.t -> sentence option
 (** [find_sentence_at_pos doc pos] finds the sentence at the pos, with leading blank spaces *)

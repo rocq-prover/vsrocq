@@ -1,0 +1,2 @@
+- `Bullet Behavior`, "Strict Subproofs" is split into two literals for some reason
+  -> there is no parsing rule for string literals, so "Strict is seen as a single token and Subproofs" is another. This works fine in the HTML input because these consecutive tokens are `<span>`s that are put together.
