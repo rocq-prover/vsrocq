@@ -226,6 +226,157 @@ module BuiltinIndices = struct
   [%%endif]
 end
 
+let pp_builtin_syntax_list (syntax_list: builtin_syntax list) : string =
+  String.concat " " (List.map pp_builtin_syntax syntax_list)
+
+let builtin_kind_priority = function
+  | Command -> 0
+  | Tactic -> 1
+  | Flag -> 2
+  | Option -> 3
+  | Table -> 4
+  | Attribute -> 5
+
+let builtin_kind_name = function
+  | Command -> "Command"
+  | Flag -> "Flag"
+  | Option -> "Option"
+  | Table -> "Table"
+  | Attribute -> "Attribute"
+  | Tactic -> "Tactic"
+
+let rec drop_while p = function
+  | [] -> []
+  | x :: xs as l -> if p x then drop_while p xs else l
+
+(*
+  Syntax of options and tables has the grammar of the value at the end.
+  For example: `Inline Level @natural`. But for commands like `Unset` or `Test`,
+  we do not want a value to be provided. Here we remove the grammar for the value
+  from a syntax list.
+*)
+let trim_option_value (s: builtin_syntax list): builtin_syntax list =
+  match List.rev s with
+  | [] -> []
+  (* sometimes a value is something like `"@goal_selector"` *)
+  | Literal {value = "\"" } :: tl ->
+    List.rev @@ List.tl @@ drop_while (function Literal {value = "\""} -> false | _ -> true) tl
+  (* if the syntax already does not specify a value, we leave it as-is *)
+  | Literal {value = _ } :: _ -> s
+  | _ :: tl -> List.rev tl
+
+let builtin_trim_option_value (b: builtin_item): builtin_item =
+  {b with raw = {b.raw with syntax = trim_option_value b.raw.syntax}}
+
+let extend (prefix: string) (b: builtin_item) : builtin_item =
+  promote_builtin_raw
+    {b.raw with syntax = (Literal {value = prefix; subscript = None}) :: b.raw.syntax}
+    (prefix ^ " " ^ b.label) b.kind
+
+(* Every builtin item offered by completions as a vernac command: the raw
+   commands, the flags/options/tables extended with their command word, and the
+   [Attributes] command extensions of attributes. *)
+let builtin_vernac_items = lazy (
+  let commands = BuiltinIndices.v.commands in
+  let opts_no_val = List.map builtin_trim_option_value BuiltinIndices.v.options in
+  let tbls_no_val = List.map builtin_trim_option_value BuiltinIndices.v.tables in
+  let sets = List.map (extend "Set") (BuiltinIndices.v.flags @ BuiltinIndices.v.options) in
+  let unsets = List.map (extend "Unset") (BuiltinIndices.v.flags @ opts_no_val) in
+  let adds = List.map (extend "Add") BuiltinIndices.v.tables in
+  let removes = List.map (extend "Remove") BuiltinIndices.v.tables in
+  let tests = List.map (extend "Test") (BuiltinIndices.v.flags @ opts_no_val @ tbls_no_val) in
+  let print_tables = List.map (extend "Print Table") tbls_no_val in
+  let attribute_commands =
+    List.map (fun b ->
+      let b = extend "Attributes" b in
+      { b with snippet = b.snippet ^ "." }
+    ) BuiltinIndices.v.attributes
+  in
+  commands @ sets @ unsets @ adds @ removes @ tests @ print_tables @ attribute_commands
+)
+
+let all_builtin_completion_items () =
+  let v = BuiltinIndices.v in
+  Lazy.force builtin_vernac_items
+  @ v.attributes @ v.tactics
+
+let is_ident_char c =
+  match c with
+  | 'a'..'z' | 'A'..'Z' | '0'..'9' | '_' | '\'' -> true
+  | _ -> false
+
+(* Finds the builtin whose label covers the word under [loc]. A label covers
+   the word when it occurs in the text with word boundaries and its span
+   contains the word: so hovering `Proof` in `Set Default Proof Mode` finds
+   `Set Default Proof Mode` rather than the `Proof` command, and hovering
+   `Language` in `Extraction Language` finds the multi-word command. The
+   longest covering label wins. Labels with parenthesized suffixes also match
+   by their leading identifier, so `#[universes]` finds
+   `universes(polymorphic)`; a plain label like `exact` wins over
+   `exact (ssreflect)`. *)
+let builtin_item_at ~text ~loc : builtin_item option =
+  let len = String.length text in
+  let loc = max 0 (min loc len) in
+  let word_start = ref loc in
+  while !word_start > 0 && is_ident_char text.[!word_start - 1] do decr word_start done;
+  let word_start = !word_start in
+  let word_end = ref loc in
+  while !word_end < len && is_ident_char text.[!word_end] do incr word_end done;
+  let word_end = !word_end in
+  let word = String.sub text word_start (word_end - word_start) in
+  let leading_ident label =
+    let n = String.length label in
+    let rec loop i = if i < n && is_ident_char label.[i] then loop (i + 1) else i in
+    String.sub label 0 (loop 0)
+  in
+  let boundary_before i = i <= 0 || not (is_ident_char text.[i - 1]) in
+  let boundary_after i = i >= len || not (is_ident_char text.[i]) in
+  let covers_word label =
+    let n = String.length label in
+    n >= word_end - word_start &&
+    let is_match start =
+      start >= 0 && start + n <= len
+      && String.sub text start n = label
+      && boundary_before start && boundary_after (start + n)
+    in
+    let start_min = max 0 (word_end - n) in
+    let rec try_start s =
+      if s > word_start then false
+      else if is_match s then true
+      else try_start (s + 1)
+    in
+    try_start start_min
+  in
+  let match_score (item : builtin_item) : (int * int) option =
+    let label = item.label in
+    let n = String.length label in
+    if covers_word label then Some (0, -n)
+    else if leading_ident label = word then Some (1, n)
+    else None
+  in
+  all_builtin_completion_items ()
+  |> List.filter_map (fun item ->
+    Option.map (fun score -> item, score) (match_score item))
+  |> List.sort (fun (a, (group_a, len_a)) (b, (group_b, len_b)) ->
+    let by_group = Int.compare group_a group_b in
+    if by_group <> 0 then by_group else
+    let by_length = Int.compare len_a len_b in
+    if by_length <> 0 then by_length else
+    Int.compare (builtin_kind_priority a.kind) (builtin_kind_priority b.kind))
+  |> function [] -> None | (item, _) :: _ -> Some item
+
+let builtin_hover_markdown (item : builtin_item) : string =
+  let header = Printf.sprintf "**%s** `%s`" (builtin_kind_name item.kind) item.label in
+  let syntax = pp_builtin_syntax_list item.raw.syntax in
+  let doc = item.raw.documentation in
+  let parts =
+    [header]
+    @ (if syntax = "" then [] else ["```rocq\n" ^ syntax ^ "\n```"])
+    @ (if String.trim doc = "" then [] else [doc])
+    @ [Printf.sprintf "[See full docs](%s)" item.documentation_url]
+  in
+  String.concat "\n\n" parts
+
 (** Completion items *)
 (*
   We define completion items which may either come from the library itself (for

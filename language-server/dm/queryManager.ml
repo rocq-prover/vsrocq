@@ -120,6 +120,14 @@ let hover_of_sentence ~printing pattern = function
         log.debug (fun () -> Printf.sprintf "hover on %s failed, showing nothing: %s" pattern (Pp.string_of_ppcmds (CErrors.iprint (e, info))));
         None
 
+let builtin_hover raw loc =
+  match CompletionItems.builtin_item_at ~text:(RawDocument.text raw) ~loc with
+  | None -> None
+  | Some item ->
+    Some (Lsp.Types.MarkupContent.create
+      ~kind:Lsp.Types.MarkupKind.Markdown
+      ~value:(CompletionItems.builtin_hover_markdown item))
+
 let hover ~printing document pos =
   (* Tries to get hover at three difference places:
      - At the start of the current sentence
@@ -137,25 +145,30 @@ let hover ~printing document pos =
   | None, _ | _, None | _, Some (Tok.STRING _) -> log.debug (fun () -> "hover: no hoverable item found at cursor"); None
   | Some pattern, _ ->
     log.debug (fun () -> "hover: found word at cursor: \"" ^ pattern ^ "\"");
-    (* hover at previous sentence *)
-    match hover_of_sentence ~printing pattern (Document.find_sentence_before_pos document pos) with
-    | Some _ as x -> x
-    | None ->
-    match Document.find_sentence_after_pos document pos with
-    | None -> None (* Skip if no next sentence *)
-    | Some sentence as opt ->
-    (* hover at next sentence *)
-    match hover_of_sentence ~printing pattern opt with
-    | Some _ as x -> x
-    | None ->
-    match sentence.ast.state with
-    | Error _ -> None
-    | Parsed ast ->
-      match ast.classification with
-    (* next sentence in proof mode, hover at qed *)
-      | VtProofStep _ | VtStartProof _ ->
-        hover_of_sentence ~printing pattern (Document.find_next_qed_pos document pos)
-      | _ -> None
+    let rocq_hover =
+      (* hover at previous sentence *)
+      match hover_of_sentence ~printing pattern (Document.find_sentence_before_pos document pos) with
+      | Some _ as x -> x
+      | None ->
+      match Document.find_sentence_after_pos document pos with
+      | None -> None (* Skip if no next sentence *)
+      | Some sentence as opt ->
+      (* hover at next sentence *)
+      match hover_of_sentence ~printing pattern opt with
+      | Some _ as x -> x
+      | None ->
+      match sentence.ast.state with
+      | Error _ -> None
+      | Parsed ast ->
+        match ast.classification with
+      (* next sentence in proof mode, hover at qed *)
+        | VtProofStep _ | VtStartProof _ ->
+          hover_of_sentence ~printing pattern (Document.find_next_qed_pos document pos)
+        | _ -> None
+    in
+    match rocq_hover with
+    | Some _ -> rocq_hover
+    | None -> builtin_hover raw loc
 
 (* Within a list of tokens, find all that are identifiers whose name is `ident` *)
 let find_all_ident (tokens: (Loc.t * Tok.t) list) (ident: string) : Loc.t list =
