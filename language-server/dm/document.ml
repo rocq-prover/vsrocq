@@ -274,10 +274,10 @@ let get_sentence parsed id =
   SM.find_opt id parsed.sentences_by_id
 
 let find_sentence document loc =
-  match LM.find_first_opt (fun k -> loc <= k) document.sentences_by_end with
+  match LM.find_first_opt (fun stop -> loc < stop) document.sentences_by_end with
   | Some (_, sentence_id) ->
       let sentence = sentence_of_id document sentence_id in
-      if sentence.start < loc then Some sentence else None
+      if sentence.start <= loc then Some sentence else None
   | _ -> None
 
 let find_sentence_before parsed loc =
