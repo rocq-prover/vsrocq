@@ -169,6 +169,27 @@ let token_at_loc sentence loc =
   let contains (Loc.{ bp; ep }) = bp <= loc && loc < ep in
   List.find_opt (fun (token_loc, _) -> contains token_loc) (tokens_of_sentence sentence) |> Option.map snd
 
+let qualid_at_loc sentence loc =
+  let contains (Loc.{ bp; ep }) = bp <= loc && loc < ep in
+  (* backward pass: collect the preceding tokens to form a qualified name *)
+  let rec prefix acc = function
+    | Tok.IDENT s :: _ -> Some (s ^ acc)
+    | Tok.FIELD s :: rest -> prefix ("." ^ s ^ acc) rest
+    | _ -> None
+  in
+  (* forward pass: find the token at the given location *)
+  let rec find before_rev = function
+    | [] -> None
+    | (token_loc, tok) :: rest ->
+      if contains token_loc then
+        match tok with
+        | Tok.IDENT s -> Some s
+        | Tok.FIELD s -> prefix ("." ^ s) before_rev
+        | _ -> None
+      else find (tok :: before_rev) rest
+  in
+  find [] (tokens_of_sentence sentence)
+
 let ast_shift document id =
   match SM.find_opt id document.sentences_by_id with
   | Some { ast_shift } -> ast_shift
