@@ -312,3 +312,12 @@ let%test_unit "oracle: delete the first sentence and the blank after it" =
 (* The notation is not the first sentence touched by the edit. *)
 let%test_unit "oracle: delete a sentence and the notation after it" =
   check_same_as_fresh (edit_one_by_one ~text:("Check 0. " ^ notation) [0, 56, ""])
+
+let%test_unit "document: token_at_loc uses half-open token ranges" =
+  let Document.{ parsed_document } = init_and_parse_test_doc () ~text:"Check Nat.add." in
+  let sentence = List.hd_exn (Document.sentences_sorted_by_loc parsed_document) in
+  let token_at loc = Option.map ~f:(Tok.extract_string true) (Document.token_at_loc sentence loc) in
+  [%test_eq: string option] (Some "Nat") (token_at 6);
+  [%test_eq: string option] (Some ".add") (token_at 9);
+  [%test_eq: string option] (Some ".") (token_at 13);
+  [%test_eq: string option] None (token_at 5)
