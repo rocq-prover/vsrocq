@@ -15,4 +15,16 @@
 open Protocol
 open CompletionItems
 
-val get_completions : Settings.Completion.t -> Vernacstate.t -> completion_item list
+val is_in_attributes :
+  Document.document ->
+  int ->
+  bool
+(** [is_in_attributes doc loc] is true when [loc] is inside a [#[...]] attribute
+    list, at a position where an attribute name can be completed. *)
+
+val get_completions :
+  Document.document ->
+  Lsp.Types.Position.t ->
+  Settings.Completion.t ->
+  Vernacstate.t ->
+  completion_item list

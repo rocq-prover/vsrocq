@@ -577,7 +577,7 @@ let comment_entries (document: Document.document) : entry list =
 let entries (document: Document.document) : entries =
   let state =
     List.fold_left (fun state (sentence: Document.sentence) ->
-      match sentence.ast with
+      match sentence.ast.state with
       | Error _ -> state
       | Parsed ast ->
         state
@@ -693,12 +693,12 @@ let sentence_text (raw: RawDocument.t) (sentence: Document.sentence) : string =
   RawDocument.string_in_range raw sentence.start sentence.stop
 
 let sentence_classification (sentence: Document.sentence) =
-  match sentence.ast with
+  match sentence.ast.state with
   | Document.Error _ -> None
   | Document.Parsed { classification; _ } -> Some classification
 
 let is_proof_sentence (sentence: Document.sentence) =
-  match sentence.ast with
+  match sentence.ast.state with
   | Parsed { classification = Vernacextend.(VtProofStep _ | VtQed _); _ } -> true
   | Parsed { ast; _ } -> Scheduler.is_restart ast
   | Error _ -> false
@@ -755,7 +755,7 @@ let proof_block_for_theorem (document: Document.document) (raw: RawDocument.t) (
       ~end_:(sentence_range document last).end_
     in
     let steps = List.map (proof_step document raw) proof in
-    let qedType = match last.ast with
+    let qedType = match last.ast.state with
       | Error _ -> None
       | Parsed ast ->
         match ast.classification with

@@ -30,10 +30,10 @@ module TypeCompare = struct
   let compare = compare
 end
 
-let takeSkip n l = 
+let takeSkip n l =
   let rec sub_list n accu l =
-    match l with 
-    | [] -> accu, [] 
+    match l with
+    | [] -> accu, []
     | hd :: tl ->
       if n = 0 then accu, tl
       else sub_list (n - 1) (hd :: accu) tl
@@ -65,7 +65,7 @@ let get_hyps env sigma goal =
     in
     hyps
 
-let type_kind_opt sigma t = try Some (kind_of_type sigma t) with _ -> None 
+let type_kind_opt sigma t = try Some (kind_of_type sigma t) with _ -> None
 
 [%%if rocq = "8.18" || rocq = "8.19"]
 let type_size sigma t : int =
@@ -83,8 +83,8 @@ let type_size sigma t : int =
   in
   aux t
 [%%else]
-let type_size sigma t : int = 
-  let rec aux u = 
+let type_size sigma t : int =
+  let rec aux u =
     match kind sigma u with
     | Sort _ -> 1
     | Cast (c,_,t) -> aux c + aux t
@@ -100,13 +100,13 @@ let type_size sigma t : int =
 [%%endif]
 
 module TypeIntersection = struct
-  let atomic_types sigma t: Atomics.t = 
-    let rec aux t : types list = 
+  let atomic_types sigma t: Atomics.t =
+    let rec aux t : types list =
       match (type_kind_opt sigma t) with
       | Some SortType _ -> [] (* Might be possible to get atomics from also *)
       | Some CastType (tt, t) -> aux tt @ aux t
       | Some ProdType (_, t1, t2) -> aux t1 @ aux t2
-      | Some LetInType _ -> [] 
+      | Some LetInType _ -> []
       | Some AtomicType (t, ta) ->
         t :: (Array.map aux ta |> Array.to_list |> List.flatten);
       | None -> [] (* Lol :) *)
@@ -114,25 +114,25 @@ module TypeIntersection = struct
     aux t |>
     Atomics.of_list
 
-  let compare_atomics (goal : Atomics.t) (a1, _ : Atomics.t * _) (a2, _ : Atomics.t * _) : int = 
+  let compare_atomics (goal : Atomics.t) (a1, _ : Atomics.t * _) (a2, _ : Atomics.t * _) : int =
     match (Atomics.inter a1 goal, Atomics.inter a2 goal) with
-    | r1, r2 when Atomics.cardinal r1 = Atomics.cardinal r2 -> 
+    | r1, r2 when Atomics.cardinal r1 = Atomics.cardinal r2 ->
       (* If the size is equal, priotize the one with fewest types *)
       compare (Atomics.cardinal a1) (Atomics.cardinal a2)
-    | r1, r2 -> 
+    | r1, r2 ->
       (* Return the set with largest overlap, so we sort in increasing order swap the arguments *)
       compare (Atomics.cardinal r2) (Atomics.cardinal r1)
 
   let split_types sigma c =
-    let (list, other_c) = decompose_prod sigma c in 
-    list 
+    let (list, other_c) = decompose_prod sigma c in
+    list
     |> List.map snd
     |> List.cons other_c
     |> List.map (fun typ -> atomic_types sigma typ)
     |> List.fold_left (fun (acc, result) item -> (Atomics.union acc item, Atomics.union acc item :: result)) (Atomics.empty, [])
     |> snd
 
-  let best_subtype sigma goal c = 
+  let best_subtype sigma goal c =
     c |> split_types sigma |> List.map (fun a -> (a, a)) |> List.stable_sort (compare_atomics goal) |> List.hd |> fst
 
   let rank (goal : Evd.econstr) sigma _ (lemmas : CompletionItems.completion_item_lib list) : CompletionItems.completion_item_lib list =
@@ -142,14 +142,14 @@ module TypeIntersection = struct
       let best = best_subtype sigma goal (of_constr l.typ) in
       (best, l)
     ) lemmas in
-    List.stable_sort (compare_atomics goal) lemmaTypes |> 
+    List.stable_sort (compare_atomics goal) lemmaTypes |>
     List.map snd
 end
 
 type bruijn_level = int
 
 module Structured = struct
-  type unifier = 
+  type unifier =
     | SortUniType of ESorts.t * bruijn_level
     | AtomicUniType of types * unifier array
 
@@ -157,7 +157,7 @@ module Structured = struct
   module UM = Map.Make(struct type t = bruijn_level let compare = compare end)
 
   (* This is extremely slow, we should not convert it to a list. *)
-  let filter_options a = 
+  let filter_options a =
     a |> Array.to_list |> Option.List.flatten |> Array.of_list
 
   let unifier_kind sigma (hyps : types HypothesisMap.t) (t : types) : unifier option =
@@ -166,7 +166,7 @@ module Structured = struct
       | Cast (c,_,_) -> aux bruijn c
       | Prod (_,t,c) -> aux (aux bruijn t :: bruijn) c (* Possibly the index should be assigned here instead and be a thing for both types. *)
       | LetIn (_,_,t,c) -> aux (aux bruijn t :: bruijn) c
-      | App (c,l) -> 
+      | App (c,l) ->
         let l' = Array.map (aux bruijn) l in
         AtomicUniType (c, filter_options l') |> Option.make
       | Rel i -> List.nth bruijn (i-1)
@@ -180,44 +180,44 @@ module Structured = struct
 
   let rec matches evd (u1: unifier) (u2: unifier) =
     match (u1, u2) with
-    | SortUniType (s1, _), SortUniType (s2, _) -> 
+    | SortUniType (s1, _), SortUniType (s2, _) ->
       ESorts.equal evd s1 s2
     | SortUniType _, _ -> false
     | _, SortUniType _ -> false (* TODO: Maybe add to UM? Maybe not? The UM is not the goal. *)
-    | AtomicUniType (t1, ua1), AtomicUniType (t2, ua2) -> 
+    | AtomicUniType (t1, ua1), AtomicUniType (t2, ua2) ->
       let c = EConstr.compare_constr evd (EConstr.eq_constr evd) t1 t2 in
-      if c then 
-        let rec aux ua1 ua2 = 
+      if c then
+        let rec aux ua1 ua2 =
           match (ua1, ua2) with
           | [], [] -> true
           | [], _ | _, [] -> false
-          | u1 :: ua1, u2 :: ua2 -> 
+          | u1 :: ua1, u2 :: ua2 ->
             let c = matches evd u1 u2 in
             if c then aux ua1 ua2 else false
         in
         aux (Array.to_list ua1) (Array.to_list ua2)
       else false
-  
+
   let score_unifier atomic_factor evd (goal : unifier) (u : unifier) : float =
-    let rec aux (um : unifier UM.t) g u  : (float * unifier UM.t) = 
+    let rec aux (um : unifier UM.t) g u  : (float * unifier UM.t) =
     match (g, u) with
       | SortUniType (s1, _), SortUniType (s2, _) -> if ESorts.equal evd s1 s2 then (1., um) else (0., um)
       (* We might want to check if the t in AtomicUniType actually belongs in the sort*)
       | SortUniType _, _ -> (0., um) (* If the goal has a sort then it has to match *)
       | AtomicUniType (_, _), SortUniType (s, i) ->
-        if UM.mem i um then 
+        if UM.mem i um then
           let u = UM.find i um in
           matches evd u (SortUniType (s, i)) |> Bool.to_float |> fun x -> (x, um)
         else (1., UM.add i u um)
-      | AtomicUniType (t1, ua1), AtomicUniType (t2, ua2) -> 
+      | AtomicUniType (t1, ua1), AtomicUniType (t2, ua2) ->
         let c = EConstr.compare_constr evd (EConstr.eq_constr evd) t1 t2 |> Bool.to_float |> (Float.mul atomic_factor) in
-        let c = 
+        let c =
           if isVar evd t1 && isVar evd t2 then
             Float.mul c 2.0
           else c in
         if Array.length ua1 <> Array.length ua2 then (c, um)
-        else 
-          let (score, um) = Array.fold_left (fun (acc, um) (u1, u2) -> 
+        else
+          let (score, um) = Array.fold_left (fun (acc, um) (u1, u2) ->
             let (s, um) = aux um u1 u2 in
             (Float.add acc s, um)
           ) (c, um) (Array.combine ua1 ua2) in
@@ -225,11 +225,11 @@ module Structured = struct
     in
     aux UM.empty goal u |> fst
 
-  let unpack_unifier u : unifier list = 
+  let unpack_unifier u : unifier list =
     let res = ref [] in
     let rec aux u = match u with
       | SortUniType (_, _) -> ();
-      | AtomicUniType (_, ua) -> 
+      | AtomicUniType (_, ua) ->
         res := u :: !res;
         Array.iter aux ua
     in
@@ -253,7 +253,7 @@ module Structured = struct
       let lemmaUnfs = List.map (fun (l : CompletionItems.completion_item_lib) ->
         match (unifier_kind sigma HypothesisMap.empty (of_constr l.typ)) with
         | None -> ((Float.min_float), l)
-        | Some unf -> 
+        | Some unf ->
           let scores = List.map (score_unifier atomic_factor sigma goalUnf) (unpack_unifier unf) in
           let scores = scores @ (List.map (score_unifier atomic_factor sigma goalUnfNoHypothesisSub) (unpack_unifier unf)) in
           let size = size_unifier unf |> Int32.to_float in
@@ -284,7 +284,7 @@ module SelectiveUnification = struct
           | Cast (c,_,_) -> aux iterations c
           | _            -> ({lemma with completes = Some No_completion}, worst_value)
         in
-      try 
+      try
         aux 0 (of_constr lemma.typ)
       with e ->
         log.debug (fun () -> Printf.sprintf "cannot unify lemma %s with the goal, ranking it last: %s" (Pp.string_of_ppcmds (pr_global lemma.ref)) (Printexc.to_string e));
@@ -296,7 +296,7 @@ module SelectiveUnification = struct
     |> List.map fst
 
   let selectiveRank (options: Settings.Completion.t) (goal : Evd.econstr) sigma env (lemmas : CompletionItems.completion_item_lib list) : CompletionItems.completion_item_lib list =
-    try 
+    try
       let take, skip = takeSkip options.unificationLimit lemmas in
       List.append (rankByUnifiability goal sigma env take) skip
     with e ->
@@ -306,7 +306,7 @@ module SelectiveUnification = struct
   let rank = selectiveRank
 end
 
-let rank_choices (options: Settings.Completion.t) (goal, goal_evar) sigma env lemmas = 
+let rank_choices (options: Settings.Completion.t) (goal, goal_evar) sigma env lemmas =
   let open Settings.Completion.RankingAlgoritm in
   match options.algorithm with
   | SplitTypeIntersection -> TypeIntersection.rank goal sigma env lemmas
@@ -321,12 +321,12 @@ let get_goal_type_opt env Proof.{ goals; sigma; _ } =
     )
 
 let get_completion_lib_items env proof lemmas options =
-  try 
+  try
     match get_goal_type_opt env proof with
     | None -> lemmas
     | Some (goal, sigma, env, goal_evar) ->
         rank_choices options (goal, goal_evar) sigma env lemmas
-  with e -> 
+  with e ->
     log.error (fun () -> Printf.sprintf "ranking lemmas failed, showing them unranked: %s" (Printexc.to_string e));
     lemmas
 
@@ -385,18 +385,58 @@ let builtin_vernacs = lazy (
   let tests = List.map (extend "Test") (BuiltinIndices.v.flags @ opts_no_val @ tbls_no_val) in
   (* enhance tables with a "Print Table" command *)
   let print_tables = List.map (extend "Print Table") tbls_no_val in
-  List.map (fun b -> Builtin b) (commands @ sets @ unsets @ adds @ removes @ tests @ print_tables)
+  (* enhance attributes with an "Attributes" command *)
+  let attribute_commands =
+    List.map (fun b ->
+      let b = extend "Attributes" b in
+      { b with snippet = b.snippet ^ "." }
+    ) BuiltinIndices.v.attributes
+  in
+  List.map (fun b -> Builtin b) (commands @ sets @ unsets @ adds @ removes @ tests @ print_tables @ attribute_commands)
 )
 
-let get_completions options vs =
-  Vernacstate.unfreeze_full_state vs;
-  let lib_items = match vs.interp.lemmas with
-    | None -> []
-    | Some lemmas ->
-      let proof = Proof.data (lemmas |> Vernacstate.LemmaStack.with_top ~f:Declare.Proof.get) in
-      let env = Global.env () in
-      let sigma = proof.sigma in
-      let lemmas = get_lemmas sigma env in
-      List.map (fun item -> CompletionItems.Library item) (get_completion_lib_items env proof lemmas options)
-  in
-  (Lazy.force builtin_vernacs) @ lib_items
+let is_in_attributes document loc =
+  match Document.find_sentence document loc with
+  | None -> false
+  | Some sentence ->
+    let rec scan in_attr parens = function
+      | [] -> in_attr && parens = 0
+      | (Loc.{ bp; ep }, tok) :: rest ->
+        if ep <= loc then
+          match tok with
+          | Tok.KEYWORD "#[" -> scan true 0 rest
+          | Tok.KEYWORD "]" when in_attr -> scan false parens rest
+          (* We do not want to give completions inside attribute parameters, like warn()` *)
+          | Tok.KEYWORD "(" when in_attr -> scan in_attr (parens + 1) rest
+          | Tok.KEYWORD ")" when in_attr -> scan in_attr (max 0 (parens - 1)) rest
+          | _ -> scan in_attr parens rest
+        else if bp < loc then
+          (* The cursor sits strictly inside this token. Completing an attribute
+             name is valid only while typing an identifier, not inside a string
+             or punctuation. *)
+          (match tok with
+           | Tok.IDENT _ | Tok.FIELD _ -> in_attr && parens = 0
+           | _ -> false)
+        else
+          (* The cursor is before (or at the start of) this token. *)
+          in_attr && parens = 0
+    in
+    scan false 0 sentence.ast.tokens
+
+let get_completions doc pos options vs =
+  let loc = RawDocument.loc_of_position (Document.raw_document doc) pos in
+  if is_in_attributes doc loc then
+    List.map (fun b -> CompletionItems.Builtin b) CompletionItems.BuiltinIndices.v.attributes
+  else begin
+    Vernacstate.unfreeze_full_state vs;
+    let lib_items = match vs.interp.lemmas with
+      | None -> []
+      | Some lemmas ->
+        let proof = Proof.data (lemmas |> Vernacstate.LemmaStack.with_top ~f:Declare.Proof.get) in
+        let env = Global.env () in
+        let sigma = proof.sigma in
+        let lemmas = get_lemmas sigma env in
+        List.map (fun item -> CompletionItems.Library item) (get_completion_lib_items env proof lemmas options)
+    in
+    (Lazy.force builtin_vernacs) @ lib_items
+  end

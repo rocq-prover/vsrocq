@@ -32,7 +32,6 @@ type parsed_ast = {
   ast: Synterp.vernac_control_entry;
   raw_ast: Vernacexpr.vernac_control;
   classification: Vernacextend.vernac_classification;
-  tokens: (Loc.t * Tok.t) list
 }
 
 type comment = {
@@ -53,13 +52,18 @@ type sentence_state =
   | Error of parsing_error
   | Parsed of parsed_ast
 
+type sentence_syntax = {
+  tokens: (Loc.t * Tok.t) list;
+  state: sentence_state;
+}
+
 type pre_sentence = {
   id : sentence_id;
   parsing_start : int;
   start : int;
   stop : int;
   synterp_state : Vernacstate.Synterp.t; (* synterp state after this sentence's synterp phase *)
-  ast : sentence_state;
+  ast : sentence_syntax;
 }
 
 (* Example:                        *)
@@ -74,7 +78,7 @@ type sentence = {
   synterp_state : Vernacstate.Synterp.t; (* synterp state after this sentence's synterp phase *)
   scheduler_state_before : Scheduler.state;
   scheduler_state_after : Scheduler.state;
-  ast : sentence_state;
+  ast : sentence_syntax;
   ast_shift : int; (* how far the sentence moved since [ast] was parsed; the
                       locations inside [ast] are behind by this amount *)
   id : sentence_id;
@@ -159,11 +163,7 @@ let range_of_sentence_with_blank_space raw (sentence : sentence) =
   let end_ = RawDocument.position_of_loc raw sentence.stop in
   Range.{ start; end_ }
 
-let tokens_of_sentence (sentence: sentence) =
-  match sentence.ast with
-  (* TODO: we could collect (best-effort) tokens for failed parsing too *)
-  | Error _ -> []
-  | Parsed { tokens } -> tokens
+let tokens_of_sentence (sentence : sentence ) = sentence.ast.tokens
 
 let token_at_loc sentence loc =
   let contains (Loc.{ bp; ep }) = bp <= loc && loc <= ep in
@@ -200,9 +200,9 @@ let raw_document doc = doc.raw_doc
 let parse_errors parsed =
   List.map snd (LM.bindings parsed.parsing_errors_by_end)
 
-let add_sentence parsed id parsing_start start stop (ast: sentence_state) synterp_state scheduler_state_before =
+let add_sentence parsed id parsing_start start stop (ast: sentence_syntax) synterp_state scheduler_state_before =
   let scheduler_state_after, schedule =
-    match ast with
+    match ast.state with
     | Error {msg} ->
       scheduler_state_before, Scheduler.schedule_errored_sentence id msg synterp_state parsed.schedule
     | Parsed ast ->
@@ -319,7 +319,7 @@ let find_next_qed parsed loc =
   let f k sentence_id =
     if loc <= k then
     let sentence = sentence_of_id parsed sentence_id in
-    match sentence.ast with
+    match sentence.ast.state with
     | Error _ -> ()
     | Parsed ast ->
     match ast.classification with
@@ -396,7 +396,7 @@ let update_checked parsed (id, v) =
       match checked with
       | None | Some (Failure _)->
           { parsed with sentences_by_id = SM.add id { s with checked = Some v} parsed.sentences_by_id }
-      | Some (Success _) when is_qed ast ->
+      | Some (Success _) when is_qed ast.state ->
           { parsed with sentences_by_id = SM.add id { s with checked = Some v} parsed.sentences_by_id }
       | _ -> log.error (fun () -> Printf.sprintf "sentence %s is already checked, ignoring its new status (possibly a bug)" (Stateid.to_string id)); parsed
 
@@ -428,33 +428,40 @@ let shift_sentence ~start ~offset s =
 let shift_feedbacks_and_checking_errors ~start ~offset parsed =
   { parsed with sentences_by_id = SM.map (shift_sentence ~start ~offset) parsed.sentences_by_id }
 
-let string_of_parsed_ast { tokens } =
+let string_of_tokens (tokens : (Loc.t * Tok.t) list) =
   (* TODO implement printer for vernac_entry *)
   "[" ^ String.concat "--" (List.map (fun (_, tok) -> Tok.extract_string false tok) tokens) ^ "]"
 
-let string_of_parsed_ast = function
-| Error e -> "Er [" ^ e.str ^ "]"
-| Parsed ast -> string_of_parsed_ast ast
+let string_of_syntax = function
+| { tokens; state = Error e } -> "Er [" ^ e.str ^ "]" ^ string_of_tokens tokens
+| { tokens; state = Parsed _ } -> string_of_tokens tokens
 
-let string_of_sentence ({ ast; parsing_start; stop } : sentence) = string_of_parsed_ast ast ^ Printf.sprintf " %d-%d" parsing_start stop
-let string_of_presentence ({ ast; parsing_start; stop } : pre_sentence) = string_of_parsed_ast ast ^ Printf.sprintf " %d-%d" parsing_start stop
+let string_of_sentence ({ ast; parsing_start; stop } : sentence) = string_of_syntax ast ^ Printf.sprintf " %d-%d" parsing_start stop
+let string_of_presentence ({ ast; parsing_start; stop } : pre_sentence) = string_of_syntax ast ^ Printf.sprintf " %d-%d" parsing_start stop
 
 type sentence_update = Reparsed of pre_sentence | NotReparsed of int * sentence
 
 let shift_qf i x = Quickfix.make ~loc:(Loc.shift_loc i i (Quickfix.loc x)) (Quickfix.pp x)
 let shift_located i (loc, x) = Option.map (Loc.shift_loc i i) loc, x
-(* The locations inside [x.ast] cannot be shifted, the sentence records the
-   shift instead, see [ast_shift] *)
-let shift_parsed_ast i (x : parsed_ast) =
-  { x with tokens = List.map (fun (loc, tok) -> Loc.shift_loc i i loc, tok) x.tokens }
 
 let shift_error i { qf; start; stop; msg; str } =
-  { qf = Option.map (List.map (shift_qf i)) qf; start = start + i; stop = stop + i; msg = shift_located i msg; str }
+  { qf = Option.map (List.map (shift_qf i)) qf;
+    start = start + i;
+    stop = stop + i;
+    msg = shift_located i msg;
+    str }
 
-let shift_ast i = function
-  | Parsed x -> Parsed (shift_parsed_ast i x)
+let shift_sentence_state i = function
+  (* The locations inside [x.ast] cannot be shifted, the sentence records the
+     shift instead, see [ast_shift] *)
+  | Parsed x -> Parsed x
   | Error x -> Error (shift_error i x)
-let shift_sentence_locations i (x : sentence) = { x with start = x.start + i; stop = x.stop + i; parsing_start = x.parsing_start + i; ast = shift_ast i x.ast }
+let shift_sentence_locations i (x : sentence) =
+  { x with
+    start = x.start + i;
+    stop = x.stop + i;
+    parsing_start = x.parsing_start + i;
+    ast = { tokens = List.map (fun (loc, tok) -> Loc.shift_loc i i loc, tok) x.ast.tokens; state = shift_sentence_state i x.ast.state } }
 
 let shift_comment i {start; stop; content } =
   {start = start + i; stop = stop + i; content }
@@ -468,10 +475,10 @@ let patch_sentence parsed scheduler_state_before id x =
     | NotReparsed (shift,s) ->
       let { parsing_start; ast; start; stop; synterp_state } = shift_sentence_locations shift s in
       log_diff.debug (fun () -> Format.sprintf "Shifting it by %d" shift);
-      let ast_shift = match ast with Parsed _ -> s.ast_shift + shift | Error _ -> 0 in
+      let ast_shift = match ast.state with Parsed _ -> s.ast_shift + shift | Error _ -> 0 in
       parsing_start, ast, ast_shift, start, stop, synterp_state in
   let scheduler_state_after, schedule =
-    match ast with
+    match ast.state with
     | Error {msg} ->
       scheduler_state_before, Scheduler.schedule_errored_sentence id msg synterp_state parsed.schedule
     | Parsed ast ->
@@ -515,12 +522,12 @@ let tok_equal t1 t2 =
 let same_errors (e1 : parsing_error) (e2 : parsing_error) =
   (String.compare e1.str e2.str = 0) && (e1.start = e2.start) && (e1.stop = e2.stop)
 
-let same_tokens (ast1 : sentence_state) (ast2 : sentence_state) =
-  match ast1, ast2 with
+let same_tokens (ast1 : sentence_syntax) (ast2 : sentence_syntax) =
+  match ast1.state, ast2.state with
   | Error e1, Error e2 -> same_errors e1 e2
-  | Parsed parsed1, Parsed parsed2 ->
+  | Parsed _, Parsed _ ->
     let tok_pair_equal (_, t1) (_, t2) = tok_equal t1 t2 in
-    CList.equal tok_pair_equal parsed1.tokens parsed2.tokens
+    CList.equal tok_pair_equal ast1.tokens ast2.tokens
   | _, _ -> false
 
 (* How many new sentences an insertion may add before an old sentence that is
@@ -622,27 +629,32 @@ let string_of_diff doc diff =
   let get_keyword_state = Procq.get_keyword_state
 [%%endif]
 
+type tokenization =
+  | Complete of (Loc.t * Tok.t) list
+  | Partial of (Loc.t * Tok.t) list * exn
+
+let tokens_of_tokenization = function
+  | Complete tokens | Partial (tokens, _) -> tokens
+
 [%%if rocq = "8.18" || rocq = "8.19" || rocq = "8.20" || rocq = "9.0" || rocq = "9.1"]
 let rec stream_tok acc str (start_loc: Loc.t) =
-  let e = LStream.next (get_keyword_state ()) str in
-  match e with
-  | Tok.EOI ->
-    List.rev acc
-  | _ ->
+  match LStream.next (get_keyword_state ()) str with
+  | Tok.EOI -> Complete (List.rev acc)
+  | e ->
     let tok_loc = LStream.current_loc str in
     let loc = Loc.shift_loc start_loc.bp start_loc.bp tok_loc in
     stream_tok ((loc, e)::acc) str start_loc
+  | exception exn -> Partial (List.rev acc, exn)
 [%%else]
 let rec stream_tok acc str (start_loc: Loc.t) =
-  let e = LStream.next (get_keyword_state ()) str in
-  match e with
-  | Some Tok.EOI ->
-    List.rev acc
+  match LStream.next (get_keyword_state ()) str with
+  | Some Tok.EOI -> Complete (List.rev acc)
   | Some e ->
     let tok_loc = LStream.current_loc str in
     let loc = Loc.shift_loc start_loc.bp start_loc.bp tok_loc in
     stream_tok ((loc, e)::acc) str start_loc
-  | None -> assert false (* should get EOI before None *)
+  | None -> Complete (List.rev acc)
+  | exception exn -> Partial (List.rev acc, exn)
 [%%endif]
     (*
 let parse_one_sentence stream ~st =
@@ -732,15 +744,20 @@ let changes_grammar entry classification =
          | Vernacextend.VtProofStep _ -> false
          | _ -> true                           (* Notation, Require, Import, Section, Module, ... *)
 
-let handle_parse_error id ~start ~parsing_start (e, info) ({stream; errors; parsed;} as parse_state) synterp_state =
+let add_error_sentence id ~start ~parsing_start ?tokens (e, info) ({stream; errors; parsed;} as parse_state) synterp_state =
   let stop = Stream.count stream in
   log_parsing.debug (fun () -> Printf.sprintf "handling parse error %d - %d" start stop);
   let loc = get_loc_from_info_or_exn e info in
   let msg = loc, CErrors.iprint_no_report (e, info) in
   let qf = Some (Result.value ~default:[] @@ Quickfix.from_exception e) in
   let str = String.sub (RawDocument.text parse_state.raw) parsing_start (stop - parsing_start) in
-  let parsing_error = { msg; start; stop; qf; str} in
-  let sentence = { id; parsing_start; ast = Error parsing_error; start; stop; synterp_state } in
+  let tokens = match tokens with
+    | Some tokens -> tokens
+    | None -> tokens_of_tokenization (get_raw_text_tokens parse_state.raw start stop (Loc.make_loc (start, stop)))
+  in
+  let parsing_error = { msg; start; stop; qf; str } in
+  let syntax = { tokens; state = Error parsing_error } in
+  let sentence = { id; parsing_start; ast = syntax; start; stop; synterp_state } in
   let parsed = sentence :: parsed in
   let errors = parsing_error :: errors in
   let parse_state = {parse_state with errors; parsed} in
@@ -753,15 +770,16 @@ let handle_parsed_sentence ~parsing_start ast comments
   let stop = Stream.count stream in
   let ast_loc = Option.get ast.CAst.loc in
   let start = ast_loc.bp in
-  let tokens = get_raw_text_tokens raw start ast_loc.ep ast_loc in
+  let tokens = tokens_of_tokenization (get_raw_text_tokens raw start ast_loc.ep ast_loc) in
   try
     (* So that the messages that synterp emits go to this sentence *)
     Feedback.set_id_for_feedback parse_state.previous_document.doc_id id;
     let entry = get_entry ast in
     let classification = Vernac_classifier.classify_vernac ast in
     let synterp_state = Vernacstate.Synterp.freeze () in
-    let parsed_ast = Parsed { ast = entry; raw_ast = ast; classification; tokens } in
-    let sentence = { id; parsing_start; ast = parsed_ast; start; stop; synterp_state } in
+    let parsed_ast = Parsed { ast = entry; raw_ast = ast; classification } in
+    let syntax = { tokens; state = parsed_ast } in
+    let sentence = { id; parsing_start; ast = syntax; start; stop; synterp_state } in
     let parsed = sentence :: parsed in
     let comments = List.map (fun ((start, stop), content) -> { start; stop; content }) comments in
     let parsed_comments = List.append comments parsed_comments in
@@ -776,7 +794,7 @@ let handle_parsed_sentence ~parsing_start ast comments
     true, parse_state
   with exn ->
     let iexn = Exninfo.capture exn in
-    handle_parse_error id ~start ~parsing_start iexn parse_state synterp_state
+    add_error_sentence id ~start ~parsing_start ~tokens iexn parse_state synterp_state
 
 (* Checks whether to stop parsing from [next_sentence_start] because we would
    get the same old sentences *)
@@ -815,7 +833,7 @@ let parse_more ({loc; synterp_state; stream; parsing_request_range} as parse_sta
       let iexn = Exninfo.capture exn in
       let id = Stateid.fresh () in
       junk_sentence_end stream;
-      handle_parse_error id ~start:next_sentence_start ~parsing_start:next_sentence_start iexn parse_state synterp_state
+      add_error_sentence id ~start:next_sentence_start ~parsing_start:next_sentence_start iexn parse_state synterp_state
   end
 
 let create_parse_event ~doc_id ~parse_revision parse_state =
@@ -828,7 +846,7 @@ let rec unchanged_id id = function
   | [] -> id
   | Equal s :: diffs ->
     let get_id_ignore_error id_option (id, s) =
-      match ast_of s with
+      match (ast_of s).state with
         | Error _ -> id_option
         | Parsed _ ->  Some id
     in
@@ -866,7 +884,7 @@ let rec remove_old ~after_deletion parsed_doc invalid_ids = function
     let invalid_ids =
       List.fold_left (fun ids id -> Stateid.Set.add id ids) invalid_ids ids
     in
-    let is_parsed id = match (sentence_of_id parsed_doc id).ast with Parsed _ -> true | Error _ -> false in
+    let is_parsed id = match (sentence_of_id parsed_doc id).ast.state with Parsed _ -> true | Error _ -> false in
     let after_deletion = after_deletion || List.exists is_parsed ids in
     let parsed_doc = List.fold_left remove_sentence parsed_doc ids in
     (* FIXME update scheduler state, maybe invalidate after diff zone *)
@@ -910,7 +928,7 @@ let invalidate top_edit top_id parsed_doc reparsed_sentences new_sentences
   unchanged_id, invalid_ids, { parsed_doc with pending_edits_range = None }
 
 let sentence_changes_grammar document id =
-  match (sentence_of_id document id).ast with
+  match (sentence_of_id document id).ast.state with
   | Parsed { ast; classification } -> changes_grammar ast classification
   | Error _ -> false
 
@@ -1042,7 +1060,7 @@ let collect_comments document ~parse_start ~shift_after_stop stopped_here parsed
 let collect_parsing_errors document =
   LM.filter_map
     (fun _ id ->
-      match (sentence_of_id document id).ast with
+      match (sentence_of_id document id).ast.state with
       | Parsed _ -> None
       | Error e -> Some e)
     document.sentences_by_end
