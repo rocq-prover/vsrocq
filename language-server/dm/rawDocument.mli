@@ -27,7 +27,6 @@ val loc_of_position : t -> Position.t -> int
 val end_loc : t -> int
 
 val range_of_loc : t -> Loc.t -> Range.t
-val word_at_loc: t -> int -> string option
 val string_in_range: t -> int -> int -> string
 
 (** A text edit in byte locations. The replaced range runs from [start] to
