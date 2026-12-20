@@ -1,0 +1,3 @@
+(executable
+ (name snippet_dump)
+ (libraries dm protocol))
