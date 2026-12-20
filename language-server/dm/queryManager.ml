@@ -129,13 +129,12 @@ let hover ~printing document pos =
        is in proof mode e.g. Lemmas, Definition with tactics *)
   let raw = Document.raw_document document in
   let loc = RawDocument.loc_of_position raw pos in
-  let opattern = RawDocument.word_at_loc raw loc in
   let osentence = Document.find_sentence document loc in
-  let otoken = Option.bind osentence (fun s -> Document.token_at_loc s loc) in
-  match opattern, otoken with
-  (* if the location has no associated token (eg. a comment) or it is a string literal, we ignore it *)
-  | None, _ | _, None | _, Some (Tok.STRING _) -> log.debug (fun () -> "hover: no hoverable item found at cursor"); None
-  | Some pattern, _ ->
+  let opattern = Option.bind osentence (fun s -> Document.qualid_at_loc s loc) in
+  match opattern with
+  (* if it's a comment, string literal, keyword, or something malformed, we ignore it *)
+  | None -> log.debug (fun () -> "hover: no hoverable item found at cursor"); None
+  | Some pattern ->
     log.debug (fun () -> "hover: found word at cursor: \"" ^ pattern ^ "\"");
     (* hover at previous sentence *)
     match hover_of_sentence ~printing pattern (Document.find_sentence_before_pos document pos) with
@@ -190,13 +189,12 @@ let jump_to_definition document vs pos  =
   let _side_effect_needed_ = context_of_vernac_state vs in
   let raw = Document.raw_document document in
   let loc = RawDocument.loc_of_position raw pos in
-  let opattern = RawDocument.word_at_loc raw loc in
   let osentence = Document.find_sentence document loc in
-  let otoken = Option.bind osentence (fun s -> Document.token_at_loc s loc) in
-  match opattern, otoken with
-  (* if the location has no associated token (eg. a comment) or it is a string literal, we ignore it *)
-  | None, _ | _, None | _, Some (Tok.STRING _) -> log.debug (fun () -> "jumpToDef: no jumpable item found at cursor"); None
-  | Some pattern, _ ->
+  let opattern = Option.bind osentence (fun s -> Document.qualid_at_loc s loc) in
+  match opattern with
+  (* if it's a comment, string literal, keyword, or something malformed, we ignore it *)
+  | None -> log.debug (fun () -> "jumpToDef: no jumpable item found at cursor"); None
+  | Some pattern ->
     log.debug (fun () -> "jumpToDef: found word at cursor: \"" ^ pattern ^ "\"");
     try
     let qid = parse_entry vs (Procq.Prim.qualid) pattern in
