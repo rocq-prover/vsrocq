@@ -27,7 +27,7 @@ let retype doc ~start ~stop =
   Document.apply_text_edits doc [range, text]
 
 
-let%test_unit "parse.validate_errors_twice" = 
+let%test_unit "parse.validate_errors_twice" =
   let Document.{invalid_ids; parsed_document} = init_and_parse_test_doc () ~text:"Lemma a : True. Proof. idtac (fun x -> x). Qed." in
   [%test_eq: sentence_id list] [] (Stateid.Set.elements invalid_ids);
   let s1,(s2,(s3,(s4,()))) = d_sentences parsed_document (P(P(E(P(O))))) in
@@ -106,12 +106,12 @@ let %test_unit "document: invalidate proof 2" =
   let deps = trdeps previous_document s3 in
   [%test_pred: sentence_id] (fun x -> Stateid.Set.mem x deps) s4.id
 
-let %test_unit "document: delete line" = 
-  let Document.{unchanged_id; invalid_ids; parsed_document} = init_and_parse_test_doc () ~text:"Definition x:= 3. Lemma foo : x = 3. Proof. reflexitivity. Qed." in 
+let %test_unit "document: delete line" =
+  let Document.{unchanged_id; invalid_ids; parsed_document} = init_and_parse_test_doc () ~text:"Definition x:= 3. Lemma foo : x = 3. Proof. reflexitivity. Qed." in
   [%test_eq: sentence_id list] [] (Stateid.Set.elements invalid_ids);
   let s1,(s2,(s3,(s4,(s5,())))) = d_sentences parsed_document (P(P(P(P(P(O)))))) in
   let parsed_document = Document.apply_text_edits parsed_document [Document.range_of_id parsed_document s5.id,""] in
-  let Document.{unchanged_id; invalid_ids; parsed_document} = validate_document parsed_document in 
+  let Document.{unchanged_id; invalid_ids; parsed_document} = validate_document parsed_document in
   let sentences_id = Stateid.Set.of_list (List.map (Document.sentences parsed_document) ~f:(fun s -> s.id)) in
   [%test_pred: sentence_id] (fun x -> not (Stateid.Set.mem x sentences_id)) s5.id;
   ()
@@ -312,3 +312,36 @@ let%test_unit "oracle: delete the first sentence and the blank after it" =
 (* The notation is not the first sentence touched by the edit. *)
 let%test_unit "oracle: delete a sentence and the notation after it" =
   check_same_as_fresh (edit_one_by_one ~text:("Check 0. " ^ notation) [0, 56, ""])
+
+let%test_unit "document: token_at_loc uses half-open token ranges" =
+  let Document.{ parsed_document } = init_and_parse_test_doc () ~text:"Check Nat.add." in
+  let sentence = List.hd_exn (Document.sentences_sorted_by_loc parsed_document) in
+  let token_at loc = Option.map ~f:(Tok.extract_string true) (Document.token_at_loc sentence loc) in
+  [%test_eq: string option] (Some "Nat") (token_at 6);
+  [%test_eq: string option] (Some ".add") (token_at 9);
+  [%test_eq: string option] (Some ".") (token_at 13);
+  [%test_eq: string option] None (token_at 5)
+
+let%test_unit "document: qualid_at_loc returns a qualified name from its field tokens" =
+  let Document.{ parsed_document } = init_and_parse_test_doc () ~text:"Check Nat.add. Check A.B.c." in
+  let s1 = List.nth_exn (Document.sentences_sorted_by_loc parsed_document) 0 in
+  let s2 = List.nth_exn (Document.sentences_sorted_by_loc parsed_document) 1 in
+  [%test_eq: string option] (Some "Nat") (Document.qualid_at_loc s1 6);
+  [%test_eq: string option] (Some "Nat.add") (Document.qualid_at_loc s1 10);
+  [%test_eq: string option] (Some "A") (Document.qualid_at_loc s2 21);
+  [%test_eq: string option] (Some "A.B") (Document.qualid_at_loc s2 23);
+  [%test_eq: string option] (Some "A.B.c") (Document.qualid_at_loc s2 25);
+  [%test_eq: string option] None (Document.qualid_at_loc s1 13)
+
+let%test_unit "document: find_sentence uses a half-open range" =
+  let Document.{ parsed_document } = init_and_parse_test_doc () ~text:"Check nat. Check bool." in
+  let sentences = Document.sentences_sorted_by_loc parsed_document in
+  let s1 = List.nth_exn sentences 0 in
+  let s2 = List.nth_exn sentences 1 in
+  let find loc = Option.map ~f:(fun s -> Stateid.to_int s.id) (Document.find_sentence parsed_document loc) in
+  [%test_eq: int option] (Some (Stateid.to_int s1.id)) (find 0);
+  [%test_eq: int option] (Some (Stateid.to_int s1.id)) (find (s1.stop - 1));
+  [%test_eq: int option] None (find s1.stop);
+  [%test_eq: int option] (Some (Stateid.to_int s2.id)) (find s2.start);
+  [%test_eq: int option] (Some (Stateid.to_int s2.id)) (find (s2.stop - 1));
+  [%test_eq: int option] None (find s2.stop)

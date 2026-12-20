@@ -166,8 +166,29 @@ let tokens_of_sentence (sentence: sentence) =
   | Parsed { tokens } -> tokens
 
 let token_at_loc sentence loc =
-  let contains (Loc.{ bp; ep }) = bp <= loc && loc <= ep in
+  let contains (Loc.{ bp; ep }) = bp <= loc && loc < ep in
   List.find_opt (fun (token_loc, _) -> contains token_loc) (tokens_of_sentence sentence) |> Option.map snd
+
+let qualid_at_loc sentence loc =
+  let contains (Loc.{ bp; ep }) = bp <= loc && loc < ep in
+  (* backward pass: collect the preceding tokens to form a qualified name *)
+  let rec prefix acc = function
+    | Tok.IDENT s :: _ -> Some (s ^ acc)
+    | Tok.FIELD s :: rest -> prefix ("." ^ s ^ acc) rest
+    | _ -> None
+  in
+  (* forward pass: find the token at the given location *)
+  let rec find before_rev = function
+    | [] -> None
+    | (token_loc, tok) :: rest ->
+      if contains token_loc then
+        match tok with
+        | Tok.IDENT s -> Some s
+        | Tok.FIELD s -> prefix ("." ^ s) before_rev
+        | _ -> None
+      else find (tok :: before_rev) rest
+  in
+  find [] (tokens_of_sentence sentence)
 
 let ast_shift document id =
   match SM.find_opt id document.sentences_by_id with
@@ -274,10 +295,10 @@ let get_sentence parsed id =
   SM.find_opt id parsed.sentences_by_id
 
 let find_sentence document loc =
-  match LM.find_first_opt (fun k -> loc <= k) document.sentences_by_end with
+  match LM.find_first_opt (fun stop -> loc < stop) document.sentences_by_end with
   | Some (_, sentence_id) ->
       let sentence = sentence_of_id document sentence_id in
-      if sentence.start < loc then Some sentence else None
+      if sentence.start <= loc then Some sentence else None
   | _ -> None
 
 let find_sentence_before parsed loc =

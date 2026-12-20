@@ -137,6 +137,11 @@ val tokens_of_sentence : sentence -> (Loc.t * Tok.t) list
 val token_at_loc : sentence -> int -> Tok.t option
 (** [token_at_loc sentence loc] returns the token at the given location in the sentence, if any *)
 
+val qualid_at_loc : sentence -> int -> string option
+(** [qualid_at_loc sentence loc] returns the identifier under [loc]. Cursor on [.add]
+    in `Nat.add` gives `Nat.add` while cursor on `Nat` gives `Nat`.
+    Returns [None] for non-identifier tokens. *)
+
 val find_sentence : document -> int -> sentence option
 (** [find_sentence doc loc] finds the sentence containing the loc *)
 
@@ -181,10 +186,10 @@ val has_sentence : document -> sentence_id -> bool
 (** [has_sentence doc id] tells if id is in the document *)
 
 val range_of_id : document -> sentence_id -> Range.t
-(** [range_of_id doc id] returns a Range object coressponding to the sentence id given in argument *)
+(** [range_of_id doc id] returns a Range object corresponding to the sentence id given in argument *)
 
 val range_of_id_with_blank_space : document -> sentence_id -> Range.t
-(** [range_of_id_with_blank_space doc id] returns a Range object coressponding to the sentence id given in argument but with the white spaces before (until the previous sentence) *)
+(** [range_of_id_with_blank_space doc id] returns a Range object corresponding to the sentence id given in argument but with the white spaces before (until the previous sentence) *)
 
 val range_of_document : document -> Range.t
 (** [range_of_document doc] returns a Range object corresponding to the whole document *)
