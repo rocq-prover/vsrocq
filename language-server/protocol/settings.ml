@@ -178,6 +178,7 @@ module Goals = struct
     diff: Diff.t [@default Diff.default];
     messages: Messages.t [@default Messages.default];
     ppmode: PrettyPrint.t option [@yojson.option];
+    printingDepth: int option [@default None];
   } [@@deriving yojson] [@@yojson.allow_extra_fields]
 
   let default = t_of_yojson (`Assoc [])
