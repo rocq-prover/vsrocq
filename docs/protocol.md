@@ -663,6 +663,8 @@ interface Goals {
     messages?: Messages
     //default "Pp"
     ppmode?: PpMode
+    //default 50 (Rocq default)
+    printingDepth?: int
 }
 ```
 

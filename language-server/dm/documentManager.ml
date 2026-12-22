@@ -344,16 +344,6 @@ let init_feedback_pipe ~doc_id =
   let feedback_pipe = {doc_id;sel_feedback_queue;rocq_feeder;sel_cancellation_handle;} in
   feedback_pipe, feedback
 
-let init init_vs ~opts uri ~text =
-  let doc_id = Utilities.fresh_doc_id () in
-  let init_vs = start_library ~doc_id uri ~opts init_vs in
-  let document = Document.create_document ~doc_id init_vs.Vernacstate.synterp text in
-  let feedback_pipe, feedback_event = init_feedback_pipe ~doc_id in
-  let checking_state = CheckingManager.init init_vs ~feedback_pipe in
-  let parsebegin_event = mk_parsing_begin_event () in
-  let state = { uri; opts; init_vs; document; document_state = Parsing; folding_entries_cache = ref None; feedback_pipe; pending_feedback = []; checking_state; printing = Protocol.PrintingOptions.empty; parsed_resolver = None; deferred_requests = [] } in
-  state, [parsebegin_event;feedback_event]
-
 (* The printing flags overridden by the user hold from the start of the
    document, as if set on the command line, so that the output of commands
    like Check follows them too. [init_vs] itself is kept free of them, so
@@ -365,6 +355,17 @@ let with_printing_overrides ~doc_id ~printing init_vs =
       Vernacstate.unfreeze_full_state init_vs;
       Protocol.PrintingOptions.apply printing;
       Vernacstate.freeze_full_state ()) |> Result.fold ~ok:(fun x -> x) ~error:(fun x -> CErrors.user_err x)
+
+let init init_vs ~opts uri ~text =
+  let doc_id = Utilities.fresh_doc_id () in
+  let init_vs = start_library ~doc_id uri ~opts init_vs in
+  let init_vs_printing = with_printing_overrides ~doc_id ~printing:Protocol.PrintingOptions.empty init_vs in
+  let document = Document.create_document ~doc_id init_vs_printing.Vernacstate.synterp text in
+  let feedback_pipe, feedback_event = init_feedback_pipe ~doc_id in
+  let checking_state = CheckingManager.init init_vs_printing ~feedback_pipe in
+  let parsebegin_event = mk_parsing_begin_event () in
+  let state = { uri; opts; init_vs; document; document_state = Parsing; folding_entries_cache = ref None; feedback_pipe; pending_feedback = []; checking_state; printing = Protocol.PrintingOptions.empty; parsed_resolver = None; deferred_requests = [] } in
+  state, [parsebegin_event;feedback_event]
 
 let reset { uri; opts; init_vs; document; checking_state; feedback_pipe; printing; parsed_resolver; deferred_requests } =
   Utilities.feedback_pipe_cleanup feedback_pipe;
