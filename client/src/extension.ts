@@ -32,6 +32,7 @@ import {
     updateServerOnConfigurationChange,
 } from "./configuration";
 import { initializeDecorations } from "./Decorations";
+import { createDeletedFileDiagnostics } from "./deletedFileDiagnostics";
 import {
     sendInterpretToEnd,
     sendInterpretToPoint,
@@ -272,13 +273,27 @@ export function activate(context: ExtensionContext) {
     function intializeExtension(serverOptions: ServerOptions) {
         const config = getConfigurationOption();
 
-        let clientOptions: LanguageClientOptions = {
+        const fileDiagnostics = createDeletedFileDiagnostics((uri) => {
+            client.diagnostics?.delete(uri);
+        });
+        const clientOptions: LanguageClientOptions = {
             documentSelector: [{ scheme: "file", language: "rocq" }],
             initializationOptions: config,
+            middleware: fileDiagnostics.middleware,
         };
 
         // Create the language client and start the client.
         client = new Client(serverOptions, clientOptions);
+        const rocqFiles = workspace.createFileSystemWatcher(
+            "**/*.v",
+            false,
+            true,
+        );
+        context.subscriptions.push(
+            rocqFiles,
+            rocqFiles.onDidCreate(fileDiagnostics.didCreate),
+            rocqFiles.onDidDelete(fileDiagnostics.didDelete),
+        );
 
         //register the search view provider
         const searchProvider = new SearchViewProvider(
