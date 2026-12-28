@@ -49,7 +49,7 @@
 }
 
 .Separator {
-    color: var(--vscode-rocq-hypothesisSeparator);
+    color: var(--vscode-rocq-hypothesesSeparator);
     margin-right: 1ex;
     margin-left: 3pt;
 }

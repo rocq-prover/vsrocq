@@ -1,6 +1,6 @@
 .ResultStatement {
     font-family: var(--vscode-editor-font-family);
-    color: var(--vscode-rocq-proofViewText);
+    color: var(--vscode-rocq-proofviewText);
     white-space: pre-wrap;
 }
 .constr-notation {

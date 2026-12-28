@@ -6,7 +6,7 @@
 
 .HintText {
     font-style: italic;
-    font-family: var(--vscode-editor-fonont-family);
+    font-family: var(--vscode-editor-font-family);
     font-size: small;
     opacity: 0.5;
 }
