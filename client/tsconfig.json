@@ -11,6 +11,7 @@
 		"resolveJsonModule": true,
 		"skipLibCheck": true,
 		"strict": true,
+		"noEmit": true,
 		"paths": {
 			"pp-display": ["./pp-display/src/types.ts"]
 		}

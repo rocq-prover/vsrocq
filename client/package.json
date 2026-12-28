@@ -1026,8 +1026,8 @@
     ]
   },
   "scripts": {
-    "build": "npm run gen-vscode-types && vite build",
-    "build:dev": "npm run gen-vscode-types && vite build --mode development",
+    "build": "npm run gen-vscode-types && tsc && vite build",
+    "build:dev": "npm run gen-vscode-types && tsc && vite build --mode development",
     "watch": "vite build --mode development --watch",
     "gen-vscode-types": "vscode-ext-gen --output src/package-json.ts --scope vsrocq",
     "gen-compat-doc": "node scripts/gen-compat-doc.mjs",
