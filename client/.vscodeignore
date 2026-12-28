@@ -5,12 +5,13 @@ out/
 src/
 **/.gitignore
 package-lock.json
-vite.config.ts
+vite.config.mts
 scripts/
 vsc-extension-quickstart.md
 **/tsconfig.json
 **/*.map
 **/*.ts
+**/*.mts
 **/*.nix
 testFixture/
 
