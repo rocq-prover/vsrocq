@@ -22,6 +22,30 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  check-compat-doc:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: client
+    steps:
+    - name: Checkout
+      uses: actions/checkout@v6
+    - name: Install Node.js
+      uses: actions/setup-node@v7
+      with:
+        node-version: 22.x
+        cache: npm
+        cache-dependency-path: client/package-lock.json
+    - run: npm ci
+    - run: npm run gen-compat-doc
+    - name: Check that docs/compatibility.md is up to date
+      run: |
+        git diff --exit-code ../docs/compatibility.md || {
+          echo "::error::docs/compatibility.md is out of date. Run 'npm run gen-compat-doc' in client/ and commit the result."
+          exit 1
+        }
+
   # Checks the Nix development environment on the latest Rocq release.
   nix-dev-build:
     strategy:
@@ -260,7 +284,7 @@ jobs:
   create-release:
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    needs: [nix-dev-build, install-opam, dev-setup-opam]
+    needs: [check-compat-doc, nix-dev-build, install-opam, dev-setup-opam]
     steps:
       - name: Checkout
         uses: actions/checkout@v6
