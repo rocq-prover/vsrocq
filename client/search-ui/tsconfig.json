@@ -10,6 +10,10 @@
     "moduleDetection": "force",
     "noEmit": true,
     "jsx": "react-jsx",
+    "strict": true,
+    "paths": {
+      "pp-display": ["../pp-display/src/main.tsx"]
+    }
   },
   "include": ["./src"]
 }
