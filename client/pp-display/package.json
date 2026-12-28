@@ -25,7 +25,6 @@
     "@types/react": "^19.2.17",
     "@types/react-dom": "^19.2.3",
     "@vitejs/plugin-react": "^6.0.3",
-    "unplugin-dts": "^1.0.3",
     "vite-plugin-libcss": "^1.1.2",
     "vscode-languageclient": "^9.0.1"
   }
