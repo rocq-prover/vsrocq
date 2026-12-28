@@ -43,7 +43,7 @@ The server answers any request not listed here with a `RequestFailed` error and 
 |---|---|---|
 | `initialize`, `initialized`, `shutdown`, `exit` | ✅ | See [Initialization](#initialization). |
 | `textDocument/didOpen`, `didChange`, `didClose` | ✅ | Incremental sync. Every change must include a range; full-text changes are not supported. |
-| `textDocument/completion` | ✅ | Experimental, see [Configuration](#configuration). |
+| `textDocument/completion` | ✅ | Builtins are always suggested; lemma completions are experimental, see [Configuration](#configuration). |
 | `textDocument/hover` | ✅ | |
 | `textDocument/definition` | ✅ | Rocq 9.0 and later only. Not advertised on Rocq 8.18 to 8.20. |
 | `textDocument/documentHighlight` | ✅ | |
@@ -666,7 +666,7 @@ interface Goals {
 }
 ```
 
-### Settings for completion (experimental)
+### Settings for lemma completions (experimental)
 ```typescript
 enum RankingAlgorithm {
     SplitTypeIntersection = 0,

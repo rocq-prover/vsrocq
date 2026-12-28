@@ -533,9 +533,6 @@ let textDocumentCompletion params =
   let return_completion ~isIncomplete ~items =
     Ok (Some (`CompletionList (Lsp.Types.CompletionList.create ~isIncomplete ~items ())))
   in
-  if not (Dm.ExecutionManager.get_options ()).completion_options.enable then
-    return_completion ~isIncomplete:false ~items:[], []
-  else
   let Lsp.Types.CompletionParams.{ textDocument = { uri }; position } = params in
   let@ { st } = with_document_request "textDocumentCompletion" uri in
   (* for some completions, we want to replace more than just the current word *)
