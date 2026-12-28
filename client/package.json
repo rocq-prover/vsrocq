@@ -1052,7 +1052,7 @@
     "prettier": "^3.9.4",
     "prettier-plugin-organize-imports": "^4.3.0",
     "tmp-promise": "^3.0.3",
-    "typescript": "^6.0.3",
+    "typescript": "^7.1.0",
     "vite": "^8.1.6",
     "vscode-ext-gen": "^1.6.0"
   }
