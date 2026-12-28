@@ -4,6 +4,8 @@ open CompletionItems
 
 let lit value = Literal { value; subscript = None }
 let ref_ value = Reference { value; subscript = None }
+let opt children = Repeat { min = 0; max = Some 1; separator = None; children }
+let alt values = Alternative { children = List.map values ~f:lit }
 
 let%test_unit "tokens are joined with spaces" =
   let syntax = [ lit "Set"; lit "Debug" ] in
@@ -48,3 +50,28 @@ let%test_unit "optional child inside repeat adds no double space" =
       lit "\"" ]
   in
   [%test_eq: string] (builtin_syntax_list_to_snippet syntax) "Debug \"${1:ident}\"."
+
+let%test_unit "attribute snippets are not period terminated" =
+  [%test_eq: string]
+    (CompletionItems.attribute_syntax_list_to_snippet [lit "local"])
+    "local"
+
+let%test_unit "attribute snippets drop argument list when all arguments are optional" =
+  [%test_eq: string]
+    (CompletionItems.attribute_syntax_list_to_snippet [
+      lit "deprecated"; lit "(";
+      opt [lit "since"; lit "="; ref_ "string"; lit ","];
+      opt [lit "note"; lit "="; ref_ "string"; lit ","];
+      opt [lit "use"; lit "="; ref_ "qualid"];
+      lit ")";
+    ])
+    "deprecated"
+
+let%test_unit "attribute snippets keep parenthesized arguments tight" =
+  [%test_eq: string]
+    (CompletionItems.attribute_syntax_list_to_snippet [
+      lit "warn"; lit "("; lit "note"; lit "="; ref_ "string"; lit ",";
+      opt [lit "cats"; lit "="; ref_ "string"];
+      lit ")";
+    ])
+    "warn(note = ${1:string})"

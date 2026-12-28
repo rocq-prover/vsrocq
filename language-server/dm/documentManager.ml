@@ -480,7 +480,7 @@ let about st pos ~pattern =
 
 let get_completions st pos =
   let vs = rocq_state_for st pos in
-  QueryManager.get_completions ~doc_id:(Document.id st.document) ~vs
+  QueryManager.get_completions ~doc:st.document ~pos ~vs
 
 (* Ignore nested proofs option (lives in STM) instead of failing with
    anomaly when it is set in a .vo we Require.
