@@ -183,10 +183,30 @@ let highlight document pos =
 
 [%%if rocq ="8.18" || rocq ="8.19" || rocq ="8.20"]
 let definition_supported = false
-let jump_to_definition _ _ _ = None
+let jump_to_definition ~path:_ _ _ _ = None
 [%%else]
 let definition_supported = true
-let jump_to_definition document vs pos  =
+
+(* The current location of [name] in the document, given the location [loc]
+   that Rocq recorded for it when checking the sentence declaring it.
+   Editing the text above a checked sentence, without changing what it means,
+   moves the sentence without checking it again, so [loc] is behind by the
+   [ast_shift] of that sentence.
+   A sentence that is parsed again without being checked again, like the one
+   just below an added comment, loses its shift: we then find no location. *)
+let definition_in_document document name (loc : Loc.t) =
+  let raw = Document.raw_document document in
+  let relocate (sentence : Document.sentence) =
+    let shift = sentence.ast_shift in
+    let loc = Loc.shift_loc shift shift loc in
+    if sentence.start <= loc.bp && loc.ep <= sentence.stop
+    && String.equal (RawDocument.string_in_range raw loc.bp loc.ep) name
+    then Some loc else None
+  in
+  List.find_map relocate (Document.sentences document)
+
+(* [path] is the file of [document] *)
+let jump_to_definition ~path document vs pos  =
   let _side_effect_needed_ = context_of_vernac_state vs in
   let raw = Document.raw_document document in
   let loc = RawDocument.loc_of_position raw pos in
@@ -205,7 +225,10 @@ let jump_to_definition document vs pos  =
           | None -> None
           | Some loc ->
             begin match loc.Loc.fname with
-              | Loc.ToplevelInput | InFile  { dirpath = None } -> None
+              | Loc.ToplevelInput | InFile  { dirpath = None } ->
+                let name = Names.Id.to_string (Libnames.qualid_basename qid) in
+                definition_in_document document name loc |>
+                Option.map (fun loc -> RawDocument.range_of_loc raw loc, path)
               | InFile { dirpath = Some dp } ->
                   let f = Loadpath.locate_absolute_library @@ Libnames.dirpath_of_string dp in
                   begin match f with
@@ -322,11 +345,13 @@ let check ~doc_id ~printing ~vs ~pattern =
   ProverThread.try_run ~doc_id ~name:"check" ~timeout (fun () -> check ~printing ~vs ~pattern) |>
   to_types_error
 
-let jump_to_definition document vs pos =
+let jump_to_definition ~path document vs pos =
   ProverThread.try_run ~doc_id:(Document.id document) ~name:"jump_to_definition" ~timeout
-    (fun () -> jump_to_definition document vs pos) |>
+    (fun () -> jump_to_definition ~path document vs pos) |>
   to_option |> Option.flatten |>
-  Option.map (fun (range, file) -> range, DuneInteraction.prefer_source file)
+  Option.map (fun (range, file) ->
+    (* the document itself is not a copy made by Dune *)
+    range, if String.equal file path then file else DuneInteraction.prefer_source file)
 
 let locate ~doc_id ~printing ~vs ~pattern =
   ProverThread.try_run ~doc_id ~name:"locate" ~timeout (fun () -> locate ~printing ~vs ~pattern) |>
