@@ -10,8 +10,8 @@
   "description": "A react library to format and display Rocq Pp types.",
   "private": true,
   "scripts": {
-    "build": "tsc && vite build",
-    "build:dev": "tsc && vite build --mode development"
+    "build": "tsc --runExternalCode && vite build",
+    "build:dev": "tsc --runExternalCode && vite build --mode development"
   },
   "author": "rtetley",
   "license": "MIT",

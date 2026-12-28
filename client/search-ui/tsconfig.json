@@ -15,5 +15,10 @@
       "pp-display": ["../pp-display/src/main.tsx"]
     }
   },
-  "include": ["./src"]
+  "include": ["./src"],
+  "contentMappers": [
+    {
+      "package": "css-modules-content-mapper"
+    }
+  ]
 }

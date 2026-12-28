@@ -4,8 +4,8 @@
   "private": true,
   "scripts": {
     "start": "vite",
-    "build": "tsc && vite build",
-    "build:dev": "tsc && vite build --mode development",
+    "build": "tsc --runExternalCode && vite build",
+    "build:dev": "tsc --runExternalCode && vite build --mode development",
     "preview": "vite preview"
   },
   "dependencies": {
