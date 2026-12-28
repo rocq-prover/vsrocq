@@ -85,7 +85,7 @@ const app = () => {
     const [queryPanelState, setQueryPanelState] =
         useStateCallback<QueryPanelState>(defaultQueryPanelState);
 
-    const handleMessage = useCallback((msg: any) => {
+    const handleMessage = useCallback((msg: MessageEvent) => {
         switch (msg.data.command) {
             case "checkResponse":
                 handleCheckNotification(msg.data.result);
@@ -423,18 +423,19 @@ const app = () => {
     };
 
     // Picking a Print form that takes no argument runs it
-    const printFormSelectHandler = (index: number) => (e: any) => {
-        const form = e.target.value as string;
-        const tab = { ...queryPanelState.tabs[index], printForm: form };
-        if (printForm(form).argument === "none") {
-            launchQuery(index, tab);
-        } else {
-            setQueryPanelState((state) => ({
-                ...state,
-                tabs: state.tabs.map((t, i) => (i === index ? tab : t)),
-            }));
-        }
-    };
+    const printFormSelectHandler =
+        (index: number) => (e: ChangeEvent<HTMLSelectElement>) => {
+            const form = e.target.value;
+            const tab = { ...queryPanelState.tabs[index], printForm: form };
+            if (printForm(form).argument === "none") {
+                launchQuery(index, tab);
+            } else {
+                setQueryPanelState((state) => ({
+                    ...state,
+                    tabs: state.tabs.map((t, i) => (i === index ? tab : t)),
+                }));
+            }
+        };
 
     const searchFieldKeyPressHandler: (
         index: number,
@@ -466,11 +467,11 @@ const app = () => {
     const tabInputHandler: (
         index: number,
         field: string,
-    ) => ChangeEventHandler<HTMLInputElement> = (
+    ) => ChangeEventHandler<HTMLInputElement | HTMLSelectElement> = (
         index: number,
         field: string,
     ) => {
-        return (e: ChangeEvent<HTMLInputElement>) => {
+        return (e: ChangeEvent<HTMLInputElement | HTMLSelectElement>) => {
             setQueryPanelState((state) => {
                 const newTabs = state.tabs.map((tab, i) => {
                     if (index === i) {

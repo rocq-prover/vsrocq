@@ -228,7 +228,7 @@ export function activate(context: ExtensionContext) {
         }
     }
 
-    const getConfigString = (serverInfo: any) => {
+    const getConfigString = (serverInfo?: { version?: string }) => {
         const clean_strings = (str: string | undefined) => {
             // Properly escape backticks and pipes in the string, replace newlines with spaces
             return (str ?? "not available")

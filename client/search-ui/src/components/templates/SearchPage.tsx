@@ -27,8 +27,10 @@ type SearchPageProps = {
     tabInputHandler: (
         index: number,
         field: string,
-    ) => ChangeEventHandler<HTMLInputElement>;
-    printFormSelectHandler: (index: number) => (e: any) => void;
+    ) => ChangeEventHandler<HTMLInputElement | HTMLSelectElement>;
+    printFormSelectHandler: (
+        index: number,
+    ) => ChangeEventHandler<HTMLSelectElement>;
 };
 
 const searchPage: FunctionComponent<SearchPageProps> = (props) => {
