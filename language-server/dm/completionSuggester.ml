@@ -373,19 +373,19 @@ let builtin_vernacs = lazy (
       {b.raw with syntax = (Literal {value = prefix; subscript = None}) :: b.raw.syntax}
       (prefix ^ " " ^ b.label) b.kind
   in
-  (* enhance flags/options with a "Set" command *)
+  (* extend the "Set" command completions with flags/options *)
   let sets = List.map (extend "Set") (BuiltinIndices.v.flags @ BuiltinIndices.v.options) in
-  (* enhance flags/options with an "Unset" command *)
+  (* extend the "Unset" command completions with flags/options *)
   let unsets = List.map (extend "Unset") (BuiltinIndices.v.flags @ opts_no_val) in
-  (* enhance tables with an "Add" command *)
+  (* extend the "Add" command completions with tables *)
   let adds = List.map (extend "Add") BuiltinIndices.v.tables in
-  (* enhance tables with a "Remove" command *)
+  (* extend the "Remove" command completions with tables *)
   let removes = List.map (extend "Remove") BuiltinIndices.v.tables in
-  (* enhance flags/options/tables with a "Test" command *)
+  (* extend the "Test" command completions with flags/options/tables *)
   let tests = List.map (extend "Test") (BuiltinIndices.v.flags @ opts_no_val @ tbls_no_val) in
-  (* enhance tables with a "Print Table" command *)
+  (* extend the "Print Table" command completions with tables *)
   let print_tables = List.map (extend "Print Table") tbls_no_val in
-  (* enhance attributes with an "Attributes" command *)
+  (* extend the "Attributes" command completions with attributes *)
   let attribute_commands =
     List.map (fun b ->
       let b = extend "Attributes" b in
