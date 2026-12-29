@@ -744,7 +744,7 @@ let changes_grammar entry classification =
          | Vernacextend.VtProofStep _ -> false
          | _ -> true                           (* Notation, Require, Import, Section, Module, ... *)
 
-let add_error_sentence id ~start ~parsing_start ?tokens (e, info) ({stream; errors; parsed;} as parse_state) synterp_state =
+let handle_parse_error id ~start ~parsing_start ?tokens (e, info) ({stream; errors; parsed;} as parse_state) synterp_state =
   let stop = Stream.count stream in
   log_parsing.debug (fun () -> Printf.sprintf "handling parse error %d - %d" start stop);
   let loc = get_loc_from_info_or_exn e info in
@@ -794,7 +794,7 @@ let handle_parsed_sentence ~parsing_start ast comments
     true, parse_state
   with exn ->
     let iexn = Exninfo.capture exn in
-    add_error_sentence id ~start ~parsing_start ~tokens iexn parse_state synterp_state
+    handle_parse_error id ~start ~parsing_start ~tokens iexn parse_state synterp_state
 
 (* Checks whether to stop parsing from [next_sentence_start] because we would
    get the same old sentences *)
@@ -833,7 +833,7 @@ let parse_more ({loc; synterp_state; stream; parsing_request_range} as parse_sta
       let iexn = Exninfo.capture exn in
       let id = Stateid.fresh () in
       junk_sentence_end stream;
-      add_error_sentence id ~start:next_sentence_start ~parsing_start:next_sentence_start iexn parse_state synterp_state
+      handle_parse_error id ~start:next_sentence_start ~parsing_start:next_sentence_start iexn parse_state synterp_state
   end
 
 let create_parse_event ~doc_id ~parse_revision parse_state =
