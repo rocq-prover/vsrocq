@@ -732,7 +732,6 @@ let dispatch_decoded_and_respond : type a. Jsonrpc.Request.t -> a Request.Client
     with
     | Ppx_yojson_conv_lib.Yojson_conv.Of_yojson_error (exn, json) ->
       let message = "Invalid parameters: " ^ string_of_decoding_error exn json in
-      log.error (fun () -> Printf.sprintf "%s (request %s)" message request.method_);
       Error { code = Some Jsonrpc.Response.Error.Code.InvalidParams; message }, []
     | exn when CErrors.noncritical exn ->
       let message = "Internal error: " ^ Printexc.to_string exn in
@@ -747,20 +746,19 @@ let dispatch_decoded_and_respond : type a. Jsonrpc.Request.t -> a Request.Client
   end;
   events
 
+let output_invalid_params request_id reason =
+  let message = Printf.sprintf "Invalid parameters: %s" reason in
+  let code = Jsonrpc.Response.Error.Code.InvalidParams in
+  output_json @@ Jsonrpc.Response.(yojson_of_t @@ error request_id (Error.make ~code ~message ()))
+
 let dispatch_and_respond request =
   match Request.Client.t_of_jsonrpc request with
-  | Error e ->
-    log.error (fun () -> Printf.sprintf "cannot decode request %s (id %s), not answering it: %s"
-      request.method_ (Yojson.Safe.to_string (Jsonrpc.Id.yojson_of_t request.id)) e);
-    []
+  | Error e -> output_invalid_params request.id e; []
   | Ok (Pack typed_request) -> dispatch_decoded_and_respond request typed_request
 
 let handle_lsp_request request =
   match Request.Client.t_of_jsonrpc request with
-  | Error e ->
-    log.error (fun () -> Printf.sprintf "cannot decode request %s (id %s), not answering it: %s"
-      request.method_ (Yojson.Safe.to_string (Jsonrpc.Id.yojson_of_t request.id)) e);
-    []
+  | Error e -> output_invalid_params request.id e; []
   | Ok (Pack typed_request) ->
     begin match deferred_request_target typed_request with
     | Some path ->
