@@ -84,8 +84,11 @@ suite("Printing flags", function () {
         await ext.activate();
         await t.configure(["proof", "mode"], 1);
 
+        // The output of "Check two." is only published as a diagnostic with
+        // full diagnostics on.
+        await t.configure(["diagnostics", "full"], true);
+
         const doc = await t.openFixture("printing.v");
-        // The output of "Check two." is reported as a diagnostic.
         const checkOutput = (pattern: string) =>
             common.waitForDiagnostics(doc, (ds) =>
                 ds.some((d) => d.message.includes(pattern)),

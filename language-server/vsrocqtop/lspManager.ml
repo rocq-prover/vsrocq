@@ -281,7 +281,7 @@ let publish_diagnostics uri doc =
   let diagnostics = Dm.DocumentManager.all_diagnostics doc in
   let diagnostics =
     if !full_diagnostics then diagnostics
-    else List.filter (fun d -> d.Diagnostic.severity != Some DiagnosticSeverity.Information) diagnostics
+    else List.filter (fun d -> d.Diagnostic.severity <> Some DiagnosticSeverity.Information) diagnostics
   in
   let params = Lsp.Types.PublishDiagnosticsParams.create ~diagnostics ~uri () in
   let diag_notification = Lsp.Server_notification.PublishDiagnostics params in

@@ -41,4 +41,23 @@ suite("Should get diagnostics in the appropriate tab", function () {
             vscode.DiagnosticSeverity.Warning,
         );
     });
+
+    test("Hiding info messages by default", async () => {
+        const ext = vscode.extensions.getExtension("rocq-prover.vsrocq")!;
+        await ext.activate();
+
+        await t.configure(["proof", "mode"], 1);
+
+        // Wait for the error on the last line, so that `Check` has already run.
+        // The result contains the diagnostics of the whole file.
+        const doc = await t.openFixture("check.v");
+        const diagnostics = await common.waitForDiagnostics(
+            doc,
+            common.diagnosticOnLine(2),
+        );
+
+        expect(diagnostics.map((d) => d.severity)).toEqual([
+            vscode.DiagnosticSeverity.Error,
+        ]);
+    });
 });
