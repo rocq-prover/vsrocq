@@ -1,9 +1,8 @@
-import { FunctionComponent } from "react";
-
-import { VSCodeDropdown, VSCodeOption } from "@vscode/webview-ui-toolkit/react";
+import { ChangeEvent, FunctionComponent } from "react";
+import { Dropdown as SharedDropdown } from "shared-ui";
 
 type DropdownProps = {
-    onChange: (e: any) => void;
+    onChange: (e: ChangeEvent<HTMLSelectElement>) => void;
     selectedValue: string;
     options: string[];
     optionLabels?: string[];
@@ -14,23 +13,13 @@ const dropdown: FunctionComponent<DropdownProps> = (props) => {
     const { options, optionLabels, selectedValue, onChange, classes } = props;
 
     return (
-        <VSCodeDropdown
+        <SharedDropdown
             className={classes.join(" ")}
-            onChange={(e) => onChange(e)}
-        >
-            {options.map((opt, index) => {
-                const label = optionLabels ? optionLabels[index] : opt;
-                return (
-                    <VSCodeOption
-                        key={index}
-                        value={opt}
-                        selected={opt === selectedValue}
-                    >
-                        {label}
-                    </VSCodeOption>
-                );
-            })}
-        </VSCodeDropdown>
+            selectedValue={selectedValue}
+            options={options}
+            optionLabels={optionLabels}
+            onChange={onChange}
+        />
     );
 };
 

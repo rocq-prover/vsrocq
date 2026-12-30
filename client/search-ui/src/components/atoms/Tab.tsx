@@ -1,7 +1,7 @@
 import React, { FunctionComponent } from "react";
 
-import { VSCodeButton } from "@vscode/webview-ui-toolkit/react";
 import { VscChromeClose } from "react-icons/vsc";
+import { Button } from "shared-ui";
 import classes from "./Tab.module.css";
 
 type TabProps = {
@@ -26,18 +26,18 @@ const tab: FunctionComponent<TabProps> = (props) => {
         <div className={classNames.join(" ")} onClick={onClick}>
             <div className={classes.Text}>{props.children}</div>
 
-            <VSCodeButton
+            <Button
                 className={buttonClassNames.join(" ")}
                 disabled={noClose}
-                appearance={"icon"}
-                ariaLabel="Delete"
+                appearance="icon"
+                aria-label="Delete"
                 onClick={(event) => {
                     event.stopPropagation();
                     closeTabHandler();
                 }}
             >
                 <VscChromeClose />
-            </VSCodeButton>
+            </Button>
         </div>
     );
 };

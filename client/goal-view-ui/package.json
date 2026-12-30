@@ -9,11 +9,11 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "@vscode/webview-ui-toolkit": "^1.4.0",
     "pp-display": "^0.0.1",
     "react": "^19.2.7",
     "react-dom": "^19.2.7",
-    "react-icons": "^5.7.0"
+    "react-icons": "^5.7.0",
+    "shared-ui": "^0.0.1"
   },
   "devDependencies": {
     "@types/react": "^19.2.17",

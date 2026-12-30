@@ -1,0 +1,53 @@
+.TextField {
+    display: flex;
+    align-items: center;
+    box-sizing: border-box;
+    min-height: 26px;
+    background: var(--vscode-input-background);
+    color: var(--vscode-input-foreground);
+    border: 1px solid var(--vscode-input-border, transparent);
+    border-radius: 2px;
+    font-family: var(--vscode-font-family);
+    font-size: var(--vscode-font-size);
+}
+
+.TextField:focus-within {
+    outline: 1px solid var(--vscode-focusBorder);
+    outline-offset: -1px;
+}
+
+.StartIcon {
+    display: flex;
+    align-items: center;
+    padding-left: 6px;
+    color: var(--vscode-icon-foreground, var(--vscode-input-foreground));
+}
+
+.StartIcon svg {
+    width: 16px;
+    height: 16px;
+    fill: currentColor;
+}
+
+.Input {
+    flex: 1;
+    min-width: 0;
+    box-sizing: border-box;
+    padding: 4px 6px;
+    border: none;
+    outline: none;
+    background: transparent;
+    color: var(--vscode-input-foreground);
+    font-family: inherit;
+    font-size: inherit;
+    line-height: normal;
+}
+
+.Input::placeholder {
+    color: var(--vscode-input-placeholderForeground);
+}
+
+.Input:disabled {
+    opacity: 0.4;
+    cursor: default;
+}

@@ -1,0 +1,18 @@
+.Badge {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    box-sizing: border-box;
+    min-width: 18px;
+    min-height: 18px;
+    padding: 3px 6px;
+    margin-inline-start: 4px;
+    border: none;
+    border-radius: 11px;
+    background-color: var(--vscode-badge-background);
+    color: var(--vscode-badge-foreground);
+    font-family: var(--vscode-font-family);
+    font-size: 11px;
+    line-height: 16px;
+    text-align: center;
+}

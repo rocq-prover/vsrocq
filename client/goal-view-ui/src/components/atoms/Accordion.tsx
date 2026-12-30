@@ -1,6 +1,6 @@
-import { VSCodeButton } from "@vscode/webview-ui-toolkit/react";
 import React, { FunctionComponent, useEffect, useState } from "react";
 import { VscChevronDown } from "react-icons/vsc";
+import { Button } from "shared-ui";
 
 import classes from "./Accordion.module.css";
 
@@ -37,22 +37,21 @@ const accordion: FunctionComponent<AccordionProps> = (props) => {
     const secondaryActionButton =
         seconaryActionHandler !== undefined &&
         seconaryActionIcon !== undefined ? (
-            <VSCodeButton
-                appearance={"icon"}
+            <Button
+                appearance="icon"
                 onClick={seconaryActionHandler}
                 className={classes.Demphasize}
             >
-                {" "}
-                {seconaryActionIcon}{" "}
-            </VSCodeButton>
+                {seconaryActionIcon}
+            </Button>
         ) : null;
     const secondaryAction = collapsed ? null : secondaryActionButton;
     const actionRow = (
         <div>
             {secondaryAction}
-            <VSCodeButton
-                appearance={"icon"}
-                ariaLabel="Collapse"
+            <Button
+                appearance="icon"
+                aria-label="Collapse"
                 onClick={toggleCollapse}
             >
                 <VscChevronDown
@@ -62,7 +61,7 @@ const accordion: FunctionComponent<AccordionProps> = (props) => {
                             : ""
                     }
                 />
-            </VSCodeButton>
+            </Button>
         </div>
     );
 

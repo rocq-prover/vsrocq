@@ -1,0 +1,51 @@
+.Wrapper {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    box-sizing: border-box;
+}
+
+.Select {
+    box-sizing: border-box;
+    min-height: 26px;
+    width: 100%;
+    padding: 3px 24px 3px 6px;
+    background: var(--vscode-dropdown-background);
+    color: var(--vscode-dropdown-foreground);
+    border: 1px solid var(--vscode-dropdown-border, transparent);
+    border-radius: 2px;
+    font-family: var(--vscode-font-family);
+    font-size: var(--vscode-font-size);
+    line-height: normal;
+    appearance: none;
+    cursor: pointer;
+}
+
+.Select:focus-visible {
+    outline: 1px solid var(--vscode-focusBorder);
+    outline-offset: -1px;
+}
+
+.Select option {
+    background: var(
+        --vscode-dropdown-listBackground,
+        var(--vscode-dropdown-background)
+    );
+    color: var(--vscode-dropdown-foreground);
+}
+
+.Select:disabled {
+    opacity: 0.4;
+    cursor: default;
+}
+
+.Chevron {
+    position: absolute;
+    right: 8px;
+    width: 6px;
+    height: 6px;
+    border-right: 1px solid var(--vscode-dropdown-foreground);
+    border-bottom: 1px solid var(--vscode-dropdown-foreground);
+    transform: translateY(-70%) rotate(45deg);
+    pointer-events: none;
+}

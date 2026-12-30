@@ -25,3 +25,5 @@ goal-view-ui/src/**
 pp-display/**/index.html
 pp-display/package.json
 pp-display/src/**
+
+shared-ui/**

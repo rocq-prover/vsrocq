@@ -1,0 +1,80 @@
+.Button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    box-sizing: border-box;
+    font-family: var(--vscode-font-family);
+    font-size: var(--vscode-font-size);
+    line-height: normal;
+    border-radius: 2px;
+    padding: 4px 11px;
+    cursor: pointer;
+    fill: currentColor;
+}
+
+.primary {
+    color: var(--vscode-button-foreground);
+    background: var(--vscode-button-background);
+    border: 1px solid var(--vscode-button-border, transparent);
+}
+
+.primary:hover:not(:disabled) {
+    background: var(--vscode-button-hoverBackground);
+}
+
+.primary:active:not(:disabled) {
+    background: var(--vscode-button-background);
+}
+
+.secondary {
+    color: var(--vscode-button-secondaryForeground);
+    background: var(--vscode-button-secondaryBackground);
+    border: 1px solid var(--vscode-button-secondaryBorder, transparent);
+}
+
+.secondary:hover:not(:disabled) {
+    background: var(--vscode-button-secondaryHoverBackground);
+}
+
+.secondary:active:not(:disabled) {
+    background: var(--vscode-button-secondaryBackground);
+}
+
+.icon {
+    padding: 3px;
+    border: none;
+    border-radius: 5px;
+    background: transparent;
+    color: var(--vscode-foreground);
+}
+
+.icon:hover:not(:disabled) {
+    background: var(--vscode-toolbar-hoverBackground, rgba(90, 93, 94, 0.31));
+}
+
+.icon:active:not(:disabled) {
+    background: var(
+        --vscode-toolbar-activeBackground,
+        rgba(99, 102, 103, 0.31)
+    );
+}
+
+.Button:focus-visible {
+    outline: 1px solid var(--vscode-focusBorder);
+    outline-offset: 2px;
+}
+
+.icon:focus-visible {
+    outline-offset: 0;
+}
+
+.Button:disabled {
+    opacity: 0.4;
+    cursor: default;
+}
+
+.icon svg {
+    width: 16px;
+    height: 16px;
+    fill: currentColor;
+}

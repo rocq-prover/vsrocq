@@ -1,9 +1,5 @@
-import {
-    VSCodePanels,
-    VSCodePanelTab,
-    VSCodePanelView,
-} from "@vscode/webview-ui-toolkit/react";
 import { FunctionComponent, useLayoutEffect, useRef } from "react";
+import { Panels, type PanelTab } from "shared-ui";
 
 import { Goal } from "../../types";
 import GoalBlock from "../molecules/GoalBlock";
@@ -36,47 +32,33 @@ const goalSection: FunctionComponent<GoalSectionProps> = (props) => {
         }
     };
 
-    const goalPanelTabs = goals.map((goal, index) => {
+    const tabs: PanelTab[] = goals.map((goal, index) => {
         const tabName =
             "Goal " + (index + 1) + (goal.name ? `: ${goal.name}` : "");
-        const tabId = "tab-" + index;
-        return (
-            <VSCodePanelTab
-                id={tabId}
-                key={tabId}
-                onClick={() => scrollToBottomOfGoal(index)}
-            >
-                {tabName}
-            </VSCodePanelTab>
-        );
+        return {
+            id: "tab-" + index,
+            label: tabName,
+            onSelect: () => scrollToBottomOfGoal(index),
+            content: (
+                <>
+                    <GoalBlock
+                        goal={goal}
+                        goalIndicator={index + 1 + " / " + goals.length}
+                        maxDepth={maxDepth}
+                        helpMessageHandler={helpMessageHandler}
+                        displayHyps={true}
+                    />
+                    <div
+                        ref={(el) => {
+                            goalRefs.current[index] = el;
+                        }}
+                    />
+                </>
+            ),
+        };
     });
 
-    const goalPanelViews = goals.map((goal, index) => {
-        const viewId = "view-" + index;
-        return (
-            <VSCodePanelView id={viewId} key={viewId}>
-                <GoalBlock
-                    goal={goal}
-                    goalIndicator={index + 1 + " / " + goals.length}
-                    maxDepth={maxDepth}
-                    helpMessageHandler={helpMessageHandler}
-                    displayHyps={true}
-                />
-                <div
-                    ref={(el) => {
-                        goalRefs.current[index] = el;
-                    }}
-                />
-            </VSCodePanelView>
-        );
-    });
-
-    return (
-        <VSCodePanels className={classes.View}>
-            {goalPanelTabs}
-            {goalPanelViews}
-        </VSCodePanels>
-    );
+    return <Panels tabs={tabs} className={classes.View} />;
 };
 
 export default goalSection;

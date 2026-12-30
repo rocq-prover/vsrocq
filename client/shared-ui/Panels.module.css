@@ -1,0 +1,60 @@
+.Panels {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+}
+
+.TabList {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    border-bottom: 1px solid
+        var(--vscode-tab-border, var(--vscode-panel-border, transparent));
+}
+
+.Tab {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    box-sizing: border-box;
+    padding: 8px 12px;
+    border: none;
+    border-top: 2px solid transparent;
+    border-radius: 0;
+    background: var(--vscode-tab-inactiveBackground);
+    color: var(--vscode-tab-inactiveForeground);
+    font-family: var(--vscode-font-family);
+    font-size: var(--vscode-font-size);
+    line-height: normal;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+.Tab:hover {
+    background: var(
+        --vscode-tab-hoverBackground,
+        var(--vscode-tab-activeBackground)
+    );
+    color: var(
+        --vscode-tab-hoverForeground,
+        var(--vscode-tab-activeForeground)
+    );
+}
+
+.Tab.Active {
+    background: var(--vscode-tab-activeBackground);
+    color: var(--vscode-tab-activeForeground);
+    border-top-color: var(
+        --vscode-tab-activeBorderTop,
+        var(--vscode-tab-activeBorder, transparent)
+    );
+}
+
+.Tab:focus-visible {
+    outline: 1px solid var(--vscode-focusBorder);
+    outline-offset: -1px;
+}
+
+.View {
+    width: 100%;
+}

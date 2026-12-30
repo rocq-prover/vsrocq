@@ -1,6 +1,5 @@
 import { FunctionComponent, useState } from "react";
 
-import { VSCodeButton } from "@vscode/webview-ui-toolkit/react";
 import { stringOfPpString } from "pp-display";
 import {
     VscChevronDown,
@@ -8,6 +7,7 @@ import {
     VscClose,
     VscCopy,
 } from "react-icons/vsc";
+import { Button } from "shared-ui";
 import { CollapsibleSearchResult } from "../../types";
 import ResultName from "../atoms/ResultName";
 import ResultStatement from "../atoms/ResultStatement";
@@ -58,26 +58,26 @@ const searchResult: FunctionComponent<SearchResultProps> = (props) => {
                     <ResultName name={name} />
                 </div>
                 <div className={actionRowClasses.join(" ")}>
-                    <VSCodeButton
-                        appearance={"icon"}
-                        ariaLabel="Copy"
+                    <Button
+                        appearance="icon"
+                        aria-label="Copy"
                         onClick={(event) => {
                             event.stopPropagation();
                             copyNameHandler(stringOfPpString(name));
                         }}
                     >
                         <VscCopy />
-                    </VSCodeButton>
-                    <VSCodeButton
-                        appearance={"icon"}
-                        ariaLabel="Remove"
+                    </Button>
+                    <Button
+                        appearance="icon"
+                        aria-label="Remove"
                         onClick={(event) => {
                             event.stopPropagation();
                             deleteResultHandler();
                         }}
                     >
                         <VscClose />
-                    </VSCodeButton>
+                    </Button>
                 </div>
             </div>
 
