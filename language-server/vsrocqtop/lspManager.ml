@@ -480,22 +480,21 @@ let textDocumentDefinition params =
 let rocqtopInterpretToPoint params =
   let Notification.Client.InterpretToPointParams.{ textDocument; position } = params in
   let uri = textDocument.uri in
-  let@ _ = with_document "interpretToPoint" uri in
+  let@ _ = with_document_request "interpretToPoint" uri in
   let events = Dm.DocumentManager.interpret_to_position position in
-  let sel_events = inject_dm_events (uri, events) in
-  sel_events
+  Ok (), inject_dm_events (uri, events)
 
 let rocqtopStepBackward params =
   let Notification.Client.StepBackwardParams.{ textDocument = { uri } } = params in
-  let@ _ = with_document "stepBackward" uri in
+  let@ _ = with_document_request "stepBackward" uri in
   let events = Dm.DocumentManager.interpret_to_previous () in
-  inject_dm_events (uri,events)
+  Ok (), inject_dm_events (uri,events)
 
 let rocqtopStepForward params =
   let Notification.Client.StepForwardParams.{ textDocument = { uri } } = params in
-  let@ _ = with_document "stepForward" uri in
+  let@ _ = with_document_request "stepForward" uri in
   let events = Dm.DocumentManager.interpret_to_next () in
-  inject_dm_events (uri,events)
+  Ok (), inject_dm_events (uri,events)
 
   let make_CompletionItem line_range i item : CompletionItem.t =
     match item with
@@ -580,9 +579,9 @@ let rocqtopResetRocq params =
 
 let rocqtopInterpretToEnd params =
   let Notification.Client.InterpretToEndParams.{ textDocument = { uri } } = params in
-  let@ _ = with_document "interpretToEnd" uri in
+  let@ _ = with_document_request "interpretToEnd" uri in
   let events = Dm.DocumentManager.interpret_to_end () in
-  inject_dm_events (uri,events)
+  Ok (), inject_dm_events (uri,events)
 
 let rocqtopLocate params =
   let Request.Client.LocateParams.{ textDocument = { uri }; position; pattern } = params in
@@ -671,8 +670,9 @@ let workspaceDidChangeConfiguration params =
 let handle_interrupt params =
   let Notification.Client.InterruptParams.{ textDocument } = params in
   let uri = textDocument.uri in
-  let@ { st } = with_document "interrupt" uri in
-  Dm.DocumentManager.interrupt_execution st; []
+  let@ { st } = with_document_request "interrupt" uri in
+  Dm.DocumentManager.interrupt_execution st;
+  Ok (), []
 
 let dispatch_std_request : type a. a Lsp.Client_request.t -> (a, error) result * events = function
   | Initialize params -> do_initialize params
@@ -699,6 +699,11 @@ let dispatch_request : type a. a Request.Client.t -> (a,error) result * events =
   | PrintingOptions params -> rocqtopPrintingOptions params
   | SetPrintingOption params -> rocqtopSetPrintingOption params
   | ResetPrintingOptions params -> rocqtopResetPrintingOptions params
+  | InterpretToPoint params -> rocqtopInterpretToPoint params
+  | InterpretToEnd params -> rocqtopInterpretToEnd params
+  | StepForward params -> rocqtopStepForward params
+  | StepBackward params -> rocqtopStepBackward params
+  | Interrupt params -> handle_interrupt params
 
 let deferred_request_target : type a. a Request.Client.t -> string option =
   fun request ->
@@ -813,11 +818,13 @@ let dispatch_std_notification =
 
 let dispatch_notification =
   let open Notification.Client in function
-  | InterpretToPoint params -> log_notification "prover/interpretToPoint"; rocqtopInterpretToPoint params
-  | InterpretToEnd params -> log_notification "prover/interpretToEnd"; rocqtopInterpretToEnd params
-  | StepBackward params -> log_notification "prover/stepBackward"; rocqtopStepBackward params
-  | StepForward params -> log_notification "prover/stepForward"; rocqtopStepForward params
-  | Interrupt params -> log_notification "prover/interrupt"; handle_interrupt params
+  (* Deprecated: these notifications run the handlers of the requests with the
+     same names, and drop the result. *)
+  | InterpretToPoint params -> log_notification "prover/interpretToPoint"; snd (rocqtopInterpretToPoint params)
+  | InterpretToEnd params -> log_notification "prover/interpretToEnd"; snd (rocqtopInterpretToEnd params)
+  | StepBackward params -> log_notification "prover/stepBackward"; snd (rocqtopStepBackward params)
+  | StepForward params -> log_notification "prover/stepForward"; snd (rocqtopStepForward params)
+  | Interrupt params -> log_notification "prover/interrupt"; snd (handle_interrupt params)
   | Std notif -> dispatch_std_notification notif
 
 let handle_lsp_event = function
