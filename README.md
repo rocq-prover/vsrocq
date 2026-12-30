@@ -29,6 +29,13 @@ See the [troubleshooting](#troubleshooting) section in case of problems.
 
 ### Installing the language server
 
+**Installation (Rocq Platform installer)**
+
+The [Rocq Platform](https://rocq-prover.org/platform) installer includes Rocq and, since Rocq 9.0, the VsRocq language server (`vsrocqtop`).
+Download the installer for macOS or Windows from the [Rocq installation page](https://rocq-prover.org/install).
+
+On Linux, the Rocq Platform has no installer. Its scripts install Rocq and the language server in an opam switch.
+
 **Installation (Opam)**
 
 After creating an opam switch, pin Rocq, and install the `vsrocq-language-server` package:
@@ -45,13 +52,19 @@ $ opam install vsrocq-language-server
 nix profile install nixpkgs#coq_8_18 nixpkgs#coqPackages_8_18.vscoq-language-server
 ```
 
-**Verify installation**
+#### Verify installation
 
 After the previous steps, check that you have `vsrocqtop` in your shell:
 ```shell
 $ which vsrocqtop
 ```
 
+The Rocq Platform installers for macOS and Windows don't add `vsrocqtop` to your `PATH`.
+If you used one of them, check that `vsrocqtop` is in the installation folder instead:
+- On macOS: `/Applications/<Rocq Platform app>/Contents/Resources/bin/vsrocqtop`
+- On Windows: `<installation folder>\bin\vsrocqtop.exe`
+
+You need this path to [configure the extension](#installing-and-configuring-the-extension).
 
 #### Pre-release versions
 
@@ -74,9 +87,15 @@ In the Extensions view, search for "vsrocq" and pick the one published by `rocq-
 If you haven't installed an extension before, see the VS Code guide on
 [installing extensions](https://code.visualstudio.com/docs/configure/extensions/extension-marketplace).
 
-By default, VsRocq uses the `vsrocqtop` found in your `PATH`, so no further
-configuration is needed. If VsRocq can't find it, see
+By default, VsRocq uses the `vsrocqtop` found in your active opam switch or, if there is none,
+in your `PATH`, so no further configuration is needed. If VsRocq can't find it, see
 [Language server not found](#language-server-not-found).
+
+For now, VsRocq doesn't find the `vsrocqtop` from the Rocq Platform installers for macOS and Windows automatically.
+If you used one of them, set the path manually:
+1. Open the Settings editor (Cmd+, on macOS or Ctrl+, on Windows) and search for `vsrocq.path`.
+2. Enter the full path to `vsrocqtop` (see [the path for your operating system](#verify-installation)).
+3. Open the command palette (F1) and run **Developer: Reload Window**.
 
 #### Pre-release versions
 
@@ -239,7 +258,10 @@ for the minimum language server version each extension version requires.
 If VsRocq shows a "No language server found" error, it couldn't find `vsrocqtop`.
 The **VsRocq** output channel shows `[Toolchain] Did not find vsrocqtop path`.
 
-First, run `which vsrocqtop` in a terminal:
+If you used the Rocq Platform installer for macOS or Windows, set `vsrocq.path` as described in
+[Installing and configuring the extension](#installing-and-configuring-the-extension).
+
+Otherwise, run `which vsrocqtop` in a terminal:
 
 - **It prints nothing:** the language server isn't installed in your current opam
   switch, or the opam environment isn't loaded in that terminal. Run
