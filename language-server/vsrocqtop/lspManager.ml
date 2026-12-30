@@ -422,7 +422,7 @@ let textDocumentDidChange params =
 
 let current_memory_usage () =
   let { Gc.heap_words; _ } = Gc.stat () in
-  Sys.word_size * heap_words
+  Sys.word_size / 8 * heap_words
 
 let purge_invisible_tabs () =
   Hashtbl.filter_map_inplace (fun u ({ st; visible } as v) ->
