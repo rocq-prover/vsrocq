@@ -358,7 +358,8 @@ The `proof.pointInterpretationMode` setting decides where checking stops:
 - `1` (`NextCommand`): after the sentence that contains the position. Between two sentences, it behaves like `Cursor`.
 
 The response is `null`, or a `RequestFailed` error if the document is not open.
-The server responds when it receives the request, not when checking finishes.
+The server responds when it starts the request, not when checking finishes.
+If the document is still being parsed, the server waits until parsing finishes before it starts the request.
 
 ```typescript
 // @since 2.6.x
@@ -374,7 +375,8 @@ Listen to [`prover/updateHighlights`](#proverupdatehighlights) for progress and 
 ### `prover/stepForward`
 Checks one more sentence, after the last checked one.
 The response is `null`, or a `RequestFailed` error if the document is not open.
-The server responds when it receives the request, not when checking finishes.
+The server responds when it starts the request, not when checking finishes.
+If the document is still being parsed, the server waits until parsing finishes before it starts the request.
 
 ```typescript
 // @since 2.6.x
@@ -388,7 +390,8 @@ Listen to [`prover/moveCursor`](#provermovecursor) for the new position, [`prove
 ### `prover/stepBackward`
 Moves back one sentence, before the last checked one.
 The response is `null`, or a `RequestFailed` error if the document is not open.
-The server responds when it receives the request, not when the step finishes.
+The server responds when it starts the request, not when the step finishes.
+If the document is still being parsed, the server waits until parsing finishes before it starts the request.
 
 ```typescript
 // @since 2.6.x
@@ -402,7 +405,8 @@ Listen to [`prover/moveCursor`](#provermovecursor) for the new position, [`prove
 ### `prover/interpretToEnd`
 Checks the whole document.
 The response is `null`, or a `RequestFailed` error if the document is not open.
-The server responds when it receives the request, not when checking finishes.
+The server responds when it starts the request, not when checking finishes.
+If the document is still being parsed, the server waits until parsing finishes before it starts the request.
 
 ```typescript
 // @since 2.6.x
@@ -415,6 +419,7 @@ Listen to [`prover/updateHighlights`](#proverupdatehighlights) for progress and 
 
 ### `prover/interrupt`
 Stops the checking in progress for the document.
+The server also cancels the `interpretToPoint`, `interpretToEnd`, `stepForward` and `stepBackward` requests of the document that wait for parsing to finish, and answers them with a `RequestCancelled` error.
 The response is `null`, or a `RequestFailed` error if the document is not open.
 The server responds when it receives the request, not when checking stops.
 

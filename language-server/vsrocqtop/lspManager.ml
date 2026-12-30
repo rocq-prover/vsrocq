@@ -667,11 +667,18 @@ let workspaceDidChangeConfiguration params =
     | Continuous -> run_documents ()
     | Manual -> reset_observe_ids (); ([] : events)
 
+let is_interpretation_request Jsonrpc.Request.{ method_; _ } =
+  List.mem method_
+    [ "prover/interpretToPoint"; "prover/interpretToEnd"; "prover/stepForward"; "prover/stepBackward" ]
+
 let handle_interrupt params =
   let Notification.Client.InterruptParams.{ textDocument } = params in
   let uri = textDocument.uri in
-  let@ { st } = with_document_request "interrupt" uri in
+  let@ { st; visible } = with_document_request "interrupt" uri in
   Dm.DocumentManager.interrupt_execution st;
+  (* A request that waits for parsing would otherwise start after the interrupt. *)
+  let st = cancel_deferred_requests is_interpretation_request st in
+  replace_state (DocumentUri.to_path uri) st visible;
   Ok (), []
 
 let dispatch_std_request : type a. a Lsp.Client_request.t -> (a, error) result * events = function
@@ -717,6 +724,11 @@ let deferred_request_target : type a. a Request.Client.t -> string option =
     Some (DocumentUri.to_path uri)
   | DocumentState params ->
     let ExtProtocol.Request.Client.DocumentStateParams.{ textDocument = { uri }; _ } = params in
+    Some (DocumentUri.to_path uri)
+  | InterpretToPoint { textDocument = { uri }; _ }
+  | InterpretToEnd { textDocument = { uri } }
+  | StepForward { textDocument = { uri } }
+  | StepBackward { textDocument = { uri } } ->
     Some (DocumentUri.to_path uri)
   | _ -> None
 
