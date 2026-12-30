@@ -313,22 +313,48 @@ let%test_unit "oracle: delete the first sentence and the blank after it" =
 let%test_unit "oracle: delete a sentence and the notation after it" =
   check_same_as_fresh (edit_one_by_one ~text:("Check 0. " ^ notation) [0, 56, ""])
 
-let%test_unit "document: token_at_loc uses half-open token ranges" =
-  let Document.{ parsed_document } = init_and_parse_test_doc () ~text:"Check Nat.add." in
+let%test_unit "document: token_at_loc considers both tokens at a boundary" =
+  let Document.{ parsed_document } = init_and_parse_test_doc () ~text:"Check foo+bar." in
   let sentence = List.hd_exn (Document.sentences_sorted_by_loc parsed_document) in
+  let tokens_at loc =
+    match Document.tokens_at_loc sentence loc with
+    | Document.NoToken -> None
+    | Document.SingleToken (_, tok) -> Some (Tok.extract_string true tok)
+    | Document.BetweenTokens ((_, left), (_, right)) ->
+      Some (Tok.extract_string true left ^ "|" ^ Tok.extract_string true right)
+  in
   let token_at loc = Option.map ~f:(Tok.extract_string true) (Document.token_at_loc sentence loc) in
-  [%test_eq: string option] (Some "Nat") (token_at 6);
-  [%test_eq: string option] (Some ".add") (token_at 9);
-  [%test_eq: string option] (Some ".") (token_at 13);
-  [%test_eq: string option] None (token_at 5)
+  [%test_eq: string option] (Some "foo") (tokens_at 7);
+  [%test_eq: string option] (Some "foo|+") (tokens_at 9);
+  [%test_eq: string option] (Some "+|bar") (tokens_at 10);
+  [%test_eq: string option] (Some "bar|.") (tokens_at 13);
+  [%test_eq: string option] (Some "Check") (tokens_at 5);
+  [%test_eq: string option] (Some "Check") (token_at 5);
+  [%test_eq: string option] (Some "foo") (token_at 9);
+  [%test_eq: string option] (Some "bar") (token_at 10);
+  [%test_eq: string option] (Some "bar") (token_at 13)
 
 let%test_unit "document: qualid_at_loc returns a qualified name from its field tokens" =
   let Document.{ parsed_document } = init_and_parse_test_doc () ~text:"Check Nat.add. Check A.B.c." in
   let s1 = List.nth_exn (Document.sentences_sorted_by_loc parsed_document) 0 in
   let s2 = List.nth_exn (Document.sentences_sorted_by_loc parsed_document) 1 in
   [%test_eq: string option] (Some "Nat") (Document.qualid_at_loc s1 6);
+  [%test_eq: string option] (Some "Nat") (Document.qualid_at_loc s1 9);
   [%test_eq: string option] (Some "Nat.add") (Document.qualid_at_loc s1 10);
+  [%test_eq: string option] (Some "Nat.add") (Document.qualid_at_loc s1 13);
   [%test_eq: string option] (Some "A") (Document.qualid_at_loc s2 21);
+  [%test_eq: string option] (Some "A") (Document.qualid_at_loc s2 22);
   [%test_eq: string option] (Some "A.B") (Document.qualid_at_loc s2 23);
+  [%test_eq: string option] (Some "A.B") (Document.qualid_at_loc s2 24);
   [%test_eq: string option] (Some "A.B.c") (Document.qualid_at_loc s2 25);
-  [%test_eq: string option] None (Document.qualid_at_loc s1 13)
+  [%test_eq: string option] (Some "A.B.c") (Document.qualid_at_loc s2 26);
+  [%test_eq: string option] None (Document.qualid_at_loc s2 27)
+
+let%test_unit "document: qualid_at_loc selects identifiers next to punctuation" =
+  let Document.{ parsed_document } = init_and_parse_test_doc () ~text:"Check foo+bar." in
+  let sentence = List.hd_exn (Document.sentences_sorted_by_loc parsed_document) in
+  let qualid_at loc = Document.qualid_at_loc sentence loc in
+  [%test_eq: string option] (Some "foo") (qualid_at 6);
+  [%test_eq: string option] (Some "foo") (qualid_at 9);
+  [%test_eq: string option] (Some "bar") (qualid_at 10);
+  [%test_eq: string option] (Some "bar") (qualid_at 13)
