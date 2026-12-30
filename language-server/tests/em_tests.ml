@@ -17,6 +17,20 @@ open Common
 
 [@@@warning "-27"]
 
+(* A summary that cannot be marshalled, as the ones of Rocq (e.g. the
+   compiled Ltac2 tactics) or of a plugin: the states that the master and its
+   workers send to each other must not hold it *)
+[%%if rocq = "8.18" || rocq = "8.19" || rocq = "8.20"]
+[%%else]
+let () =
+  Summary.declare_summary "vsrocq-test-non-marshallable"
+    ~make_marshallable:(fun _ -> None)
+    { stage = Summary.Stage.Interp;
+      freeze_function = (fun () -> Some (fun () -> ()));
+      unfreeze_function = (fun _ -> ());
+      init_function = (fun () -> ()) }
+[%%endif]
+
 let set_delegation_mode mode =
   ExecutionManager.(set_options { delegation_mode = mode; completion_options = { enable = false; unificationLimit = 100; algorithm = StructuredSplitUnification; atomicFactor = 5.; sizeFactor = 5. }; enableDiagnostics = true })
 
@@ -239,6 +253,18 @@ let%test_unit "exec: admitted proof delegate, no steps" =
   ];
   ExecutionManager.set_default_options ()
 
+(* Where a worker cannot be forked (Windows), it is a new process which is
+   sent the job. The state is taken in a section, whose opening state is kept
+   in the state too. *)
+let%test_unit "exec: the job of a delegated proof can be marshalled" =
+  let st, events = em_init_test_doc ~text:"Section S. Variable n : nat. Lemma x : n = n." in
+  let st, (s1, (s2, (s3, ()))) = dm_parse st (P(P(P O))) in
+  let todo = Sel.Todo.(add events (DocumentManager.interpret_to_end ())) in
+  let st = handle_dm_events todo st in
+  let sentence = Document.get_sentence (DocumentManager.Internal.document st) s3.id in
+  let vs = Option.bind sentence ~f:(fun s -> Utilities.get_vernac_state s.Document.checked) in
+  let vs = Option.value_exn vs in
+  ignore (ExecutionManager.Internal.marshal_proof_job vs : Bytes.t)
 
 let%test_unit "exec: unstarted proof" =
   let st, events = em_init_test_doc ~text:"Qed. Check nat." in
