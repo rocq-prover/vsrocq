@@ -14,8 +14,9 @@ import {
 import { getConfigurationOption } from "./configuration";
 
 export default class Client extends LanguageClient {
-    private static _channel: any = vscode.window.createOutputChannel("VsRocq");
-    private static _rocqLog: any =
+    private static _channel: vscode.OutputChannel =
+        vscode.window.createOutputChannel("VsRocq");
+    private static _rocqLog: vscode.OutputChannel =
         vscode.window.createOutputChannel("Rocq Log");
     private _decorationsPrepared: Map<String, vscode.Range[]> = new Map<
         String,

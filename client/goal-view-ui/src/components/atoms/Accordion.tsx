@@ -7,8 +7,8 @@ import classes from "./Accordion.module.css";
 type AccordionProps = {
     collapsed: boolean;
     title: string;
-    collapseHandler?: (params: any) => void;
-    seconaryActionHandler?: (params: any) => void;
+    collapseHandler?: () => void;
+    seconaryActionHandler?: () => void;
     seconaryActionIcon?: React.ReactNode;
     children: React.ReactNode;
 };
@@ -30,9 +30,7 @@ const accordion: FunctionComponent<AccordionProps> = (props) => {
         panelClasses.push(classes.Closed);
     }
 
-    const toggleCollapse = collapseHandler
-        ? collapseHandler
-        : () => setCollapsed(!collapsed);
+    const toggleCollapse = collapseHandler || (() => setCollapsed(!collapsed));
 
     const secondaryActionButton =
         seconaryActionHandler !== undefined &&

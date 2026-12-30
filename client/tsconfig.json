@@ -9,7 +9,12 @@
 		"sourceMap": true,
 		"rootDir": "./src",
 		"resolveJsonModule": true,
-		"skipLibCheck": true
+		"skipLibCheck": true,
+		"strict": true,
+		"noEmit": true,
+		"paths": {
+			"pp-display": ["./pp-display/src/types.ts"]
+		}
 	},
   "exclude": ["node_modules", ".vscode-test", "goal-view-ui", "search-ui", "pp-display"],
 	"include": ["./src"]

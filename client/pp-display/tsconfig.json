@@ -10,6 +10,12 @@
     "moduleDetection": "force",
     "noEmit": true,
     "jsx": "react-jsx",
+    "strict": true
   },
-  "include": ["./src"]
+  "include": ["./src"],
+  "contentMappers": [
+    {
+      "package": "css-modules-content-mapper"
+    }
+  ]
 }

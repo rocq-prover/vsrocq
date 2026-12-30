@@ -1,4 +1,8 @@
-import { FunctionComponent, KeyboardEventHandler } from "react";
+import {
+    ChangeEventHandler,
+    FunctionComponent,
+    KeyboardEventHandler,
+} from "react";
 
 import { printForm, printForms } from "../../printForms";
 import Dropdown from "./Dropdown";
@@ -13,9 +17,9 @@ type QueryBarProps = {
         printForm?: string;
     };
     focus?: string;
-    queryTypeSelectHandler: (e: any) => void;
-    printFormSelectHandler: (e: any) => void;
-    onTextInput: (e: any) => void; //FormEventHandler<HTMLInputElement>
+    queryTypeSelectHandler: ChangeEventHandler<HTMLSelectElement>;
+    printFormSelectHandler: ChangeEventHandler<HTMLSelectElement>;
+    onTextInput: ChangeEventHandler<HTMLInputElement>;
     searchFieldKeyPressHandler: KeyboardEventHandler<HTMLInputElement>;
 };
 

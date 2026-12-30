@@ -1,4 +1,8 @@
-import { FunctionComponent, KeyboardEventHandler } from "react";
+import {
+    ChangeEventHandler,
+    FunctionComponent,
+    KeyboardEventHandler,
+} from "react";
 
 import { QueryTab } from "../../types";
 
@@ -8,9 +12,9 @@ import ResultSection from "./ResultSection";
 
 type ResultPageProps = {
     tab: QueryTab;
-    queryTypeSelectHandler: (e: any) => void;
-    printFormSelectHandler: (e: any) => void;
-    onTextInput: (e: any) => void; //FormEventHandler<HTMLInputElement>
+    queryTypeSelectHandler: ChangeEventHandler<HTMLSelectElement>;
+    printFormSelectHandler: ChangeEventHandler<HTMLSelectElement>;
+    onTextInput: ChangeEventHandler<HTMLInputElement>;
     searchFieldKeyPressHandler: KeyboardEventHandler<HTMLInputElement>;
     toggleCollapsedHandler: (index: number) => void;
     deleteSearchResultHandler: (index: number) => void;
