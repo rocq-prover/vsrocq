@@ -299,6 +299,21 @@ let validate_document state (Document.{unchanged_id; invalid_ids; previous_docum
     let deps = Scheduler.dependents old_schedule id in
     Stateid.Set.fold invalidate_checked deps state in
   let state = Stateid.Set.fold invalidate_checked invalid_ids state in
+  (* The sentences following added sentences must be checked again: the
+     added sentences can change their meaning, and they are only checked
+     themselves in continuous mode if the following sentences are not
+     checked yet. E.g. fixing a syntax error adds back a sentence. *)
+  let following_added =
+    let sentences = Document.sentences_sorted_by_loc parsed_document in
+    let is_new (s : Document.sentence) = not (Document.has_sentence previous_document s.id) in
+    match List.find_opt is_new sentences with
+    | None -> Stateid.Set.empty
+    | Some first ->
+      List.fold_left (fun ids (s : Document.sentence) ->
+          if s.start > first.start && not (is_new s) then Stateid.Set.add s.id ids else ids)
+        Stateid.Set.empty sentences
+  in
+  let state = Stateid.Set.fold invalidate_checked following_added state in
   let checking_state = CheckingManager.reset_overview state.checking_state previous_document unchanged_id in
   let state = { state with checking_state; document_state = Parsed } in
   signal_parsed state
