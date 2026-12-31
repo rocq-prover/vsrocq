@@ -64,6 +64,8 @@ module Notification = struct
 
     type t =
     | Std of Lsp.Client_notification.t
+    (* Deprecated: the notifications below will be removed. Clients should send
+       the requests with the same names instead, see [Request.Client]. *)
     | InterpretToEnd of InterpretToEndParams.t
     | InterpretToPoint of InterpretToPointParams.t
     | StepForward of StepForwardParams.t
@@ -117,6 +119,7 @@ module Notification = struct
     module ProofViewParams = struct
 
       type t = {
+        uri: DocumentUri.t;
         range: Range.t;
         proof: ProofState.t option;
         messages: (DiagnosticSeverity.t * pp) list;
@@ -129,6 +132,7 @@ module Notification = struct
     module StructuredProofViewParams = struct
 
       type t = {
+        uri: DocumentUri.t;
         range: Range.t;
         proof: StructuredProofState.t option;
         messages: (DiagnosticSeverity.t * pp) list;
@@ -343,6 +347,12 @@ module Request = struct
   | PrintingOptions : PrintingOptionsParams.t -> PrintingOptionsResult.t t
   | SetPrintingOption : SetPrintingOptionParams.t -> unit t
   | ResetPrintingOptions : ResetPrintingOptionsParams.t -> unit t
+  (* Using Notification.Client types while these notifications are deprecated but not removed *)
+  | InterpretToPoint : Notification.Client.InterpretToPointParams.t -> unit t
+  | InterpretToEnd : Notification.Client.InterpretToEndParams.t -> unit t
+  | StepForward : Notification.Client.StepForwardParams.t -> unit t
+  | StepBackward : Notification.Client.StepBackwardParams.t -> unit t
+  | Interrupt : Notification.Client.InterruptParams.t -> unit t
 
   type packed = Pack : 'a t -> packed
 
@@ -382,6 +392,21 @@ module Request = struct
     | "prover/resetPrintingOptions" ->
       let+ params = Lsp.Import.Json.message_params params ResetPrintingOptionsParams.t_of_yojson in
       Pack (ResetPrintingOptions params)
+    | "prover/interpretToPoint" ->
+      let+ params = Lsp.Import.Json.message_params params Notification.Client.InterpretToPointParams.t_of_yojson in
+      Pack (InterpretToPoint params)
+    | "prover/interpretToEnd" ->
+      let+ params = Lsp.Import.Json.message_params params Notification.Client.InterpretToEndParams.t_of_yojson in
+      Pack (InterpretToEnd params)
+    | "prover/stepForward" ->
+      let+ params = Lsp.Import.Json.message_params params Notification.Client.StepForwardParams.t_of_yojson in
+      Pack (StepForward params)
+    | "prover/stepBackward" ->
+      let+ params = Lsp.Import.Json.message_params params Notification.Client.StepBackwardParams.t_of_yojson in
+      Pack (StepBackward params)
+    | "prover/interrupt" ->
+      let+ params = Lsp.Import.Json.message_params params Notification.Client.InterruptParams.t_of_yojson in
+      Pack (Interrupt params)
     | _ ->
       let+ E req = Lsp.Client_request.of_jsonrpc req in
       Pack (Std req)
@@ -400,6 +425,11 @@ module Request = struct
       | PrintingOptions _ -> PrintingOptionsResult.(yojson_of_t resp)
       | SetPrintingOption _ -> yojson_of_unit resp
       | ResetPrintingOptions _ -> yojson_of_unit resp
+      | InterpretToPoint _ -> yojson_of_unit resp
+      | InterpretToEnd _ -> yojson_of_unit resp
+      | StepForward _ -> yojson_of_unit resp
+      | StepBackward _ -> yojson_of_unit resp
+      | Interrupt _ -> yojson_of_unit resp
       | Std req -> Lsp.Client_request.yojson_of_result req resp
 
   end

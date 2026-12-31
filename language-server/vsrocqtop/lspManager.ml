@@ -69,7 +69,7 @@ type lsp_event =
 
 type event =
  | LspManagerEvent of lsp_event
- | DocumentManagerEvent of DocumentUri.t * Dm.DocumentManager.event
+ | DocumentManagerEvent of { uri : DocumentUri.t; request_id : Jsonrpc.Id.t option; event : Dm.DocumentManager.event }
  | ResumeDeferredRequests of string
  | Notification of notification
  | LogEvent of Dm.Log.event
@@ -133,11 +133,17 @@ let ensure_parsed_event path st visible =
   | None -> []
   | Some event -> [Sel.Event.map (fun () -> ResumeDeferredRequests path) event]
 
-let output_notification notif =
-  output_json @@ Jsonrpc.Notification.yojson_of_t @@ Notification.Server.to_jsonrpc notif
+let output_notification ?request_id notif =
+  let notif = Notification.Server.to_jsonrpc notif in
+  let params =
+    match request_id, notif.params with
+    | Some id, Some (`Assoc fields) -> Some (`Assoc (("request_id", Jsonrpc.Id.yojson_of_t id) :: fields))
+    | _, params -> params
+  in
+  output_json @@ Jsonrpc.Notification.yojson_of_t { notif with params }
 
-let inject_dm_event uri x : event Sel.Event.t =
-  Sel.Event.map (fun e -> DocumentManagerEvent(uri,e)) x
+let inject_dm_event ?request_id uri x : event Sel.Event.t =
+  Sel.Event.map (fun event -> DocumentManagerEvent { uri; request_id; event }) x
 
 let inject_notification x : event Sel.Event.t =
   Sel.Event.map (fun x -> Notification(x)) x
@@ -145,8 +151,8 @@ let inject_notification x : event Sel.Event.t =
 let inject_debug_event x : event Sel.Event.t =
   Sel.Event.map (fun x -> LogEvent x) x
 
-let inject_dm_events (uri,l) =
-  List.map (inject_dm_event uri) l
+let inject_dm_events ?request_id (uri,l) =
+  List.map (inject_dm_event ?request_id uri) l
 
 let inject_notifications l =
   List.map inject_notification l
@@ -480,22 +486,21 @@ let textDocumentDefinition params =
 let rocqtopInterpretToPoint params =
   let Notification.Client.InterpretToPointParams.{ textDocument; position } = params in
   let uri = textDocument.uri in
-  let@ _ = with_document "interpretToPoint" uri in
+  let@ _ = with_document_request "interpretToPoint" uri in
   let events = Dm.DocumentManager.interpret_to_position position in
-  let sel_events = inject_dm_events (uri, events) in
-  sel_events
+  Ok (), inject_dm_events (uri, events)
 
 let rocqtopStepBackward params =
   let Notification.Client.StepBackwardParams.{ textDocument = { uri } } = params in
-  let@ _ = with_document "stepBackward" uri in
+  let@ _ = with_document_request "stepBackward" uri in
   let events = Dm.DocumentManager.interpret_to_previous () in
-  inject_dm_events (uri,events)
+  Ok (), inject_dm_events (uri,events)
 
 let rocqtopStepForward params =
   let Notification.Client.StepForwardParams.{ textDocument = { uri } } = params in
-  let@ _ = with_document "stepForward" uri in
+  let@ _ = with_document_request "stepForward" uri in
   let events = Dm.DocumentManager.interpret_to_next () in
-  inject_dm_events (uri,events)
+  Ok (), inject_dm_events (uri,events)
 
   let make_CompletionItem line_range i item : CompletionItem.t =
     match item with
@@ -589,9 +594,9 @@ let rocqtopResetRocq params =
 
 let rocqtopInterpretToEnd params =
   let Notification.Client.InterpretToEndParams.{ textDocument = { uri } } = params in
-  let@ _ = with_document "interpretToEnd" uri in
+  let@ _ = with_document_request "interpretToEnd" uri in
   let events = Dm.DocumentManager.interpret_to_end () in
-  inject_dm_events (uri,events)
+  Ok (), inject_dm_events (uri,events)
 
 let rocqtopLocate params =
   let Request.Client.LocateParams.{ textDocument = { uri }; position; pattern } = params in
@@ -677,11 +682,19 @@ let workspaceDidChangeConfiguration params =
     | Continuous -> run_documents ()
     | Manual -> reset_observe_ids (); ([] : events)
 
+let is_interpretation_request Jsonrpc.Request.{ method_; _ } =
+  List.mem method_
+    [ "prover/interpretToPoint"; "prover/interpretToEnd"; "prover/stepForward"; "prover/stepBackward" ]
+
 let handle_interrupt params =
   let Notification.Client.InterruptParams.{ textDocument } = params in
   let uri = textDocument.uri in
-  let@ { st } = with_document "interrupt" uri in
-  Dm.DocumentManager.interrupt_execution st; []
+  let@ { st; visible } = with_document_request "interrupt" uri in
+  Dm.DocumentManager.interrupt_execution st;
+  (* A request that waits for parsing would otherwise start after the interrupt. *)
+  let st = cancel_deferred_requests is_interpretation_request st in
+  replace_state (DocumentUri.to_path uri) st visible;
+  Ok (), []
 
 let dispatch_std_request : type a. a Lsp.Client_request.t -> (a, error) result * events = function
   | Initialize params -> do_initialize params
@@ -708,6 +721,11 @@ let dispatch_request : type a. a Request.Client.t -> (a,error) result * events =
   | PrintingOptions params -> rocqtopPrintingOptions params
   | SetPrintingOption params -> rocqtopSetPrintingOption params
   | ResetPrintingOptions params -> rocqtopResetPrintingOptions params
+  | InterpretToPoint params -> rocqtopInterpretToPoint params
+  | InterpretToEnd params -> rocqtopInterpretToEnd params
+  | StepForward params -> rocqtopStepForward params
+  | StepBackward params -> rocqtopStepBackward params
+  | Interrupt params -> handle_interrupt params
 
 let deferred_request_target : type a. a Request.Client.t -> string option =
   fun request ->
@@ -722,6 +740,11 @@ let deferred_request_target : type a. a Request.Client.t -> string option =
   | DocumentState params ->
     let ExtProtocol.Request.Client.DocumentStateParams.{ textDocument = { uri }; _ } = params in
     Some (DocumentUri.to_path uri)
+  | InterpretToPoint { textDocument = { uri }; _ }
+  | InterpretToEnd { textDocument = { uri } }
+  | StepForward { textDocument = { uri } }
+  | StepBackward { textDocument = { uri } } ->
+    Some (DocumentUri.to_path uri)
   | _ -> None
 
 let defer_request request path st visible =
@@ -733,6 +756,15 @@ let output_success : type a. Jsonrpc.Request.t -> a Request.Client.t -> a -> uni
   let response = Request.Client.yojson_of_result typed_request response in
   output_json @@ Jsonrpc.Response.(yojson_of_t @@ ok request.id response)
 
+let set_request_id : type a. Jsonrpc.Id.t -> a Request.Client.t -> events -> events =
+  fun id request events ->
+  match request with
+  | Reset _ -> events
+  | _ ->
+    List.map (Sel.Event.map (function
+      | DocumentManagerEvent e -> DocumentManagerEvent { e with request_id = Some id }
+      | event -> event)) events
+
 let dispatch_decoded_and_respond : type a. Jsonrpc.Request.t -> a Request.Client.t -> events =
   fun request typed_request ->
   (* Never leave a request unanswered: the client would wait forever *)
@@ -741,7 +773,6 @@ let dispatch_decoded_and_respond : type a. Jsonrpc.Request.t -> a Request.Client
     with
     | Ppx_yojson_conv_lib.Yojson_conv.Of_yojson_error (exn, json) ->
       let message = "Invalid parameters: " ^ string_of_decoding_error exn json in
-      log.error (fun () -> Printf.sprintf "%s (request %s)" message request.method_);
       Error { code = Some Jsonrpc.Response.Error.Code.InvalidParams; message }, []
     | exn when CErrors.noncritical exn ->
       let message = "Internal error: " ^ Printexc.to_string exn in
@@ -754,22 +785,21 @@ let dispatch_decoded_and_respond : type a. Jsonrpc.Request.t -> a Request.Client
     output_json @@ Jsonrpc.Response.(yojson_of_t @@ error request.id (Error.make ~code ~message ()))
   | Ok response -> output_success request typed_request response
   end;
-  events
+  set_request_id request.id typed_request events
+
+let output_invalid_params request_id reason =
+  let message = Printf.sprintf "Invalid parameters: %s" reason in
+  let code = Jsonrpc.Response.Error.Code.InvalidParams in
+  output_json @@ Jsonrpc.Response.(yojson_of_t @@ error request_id (Error.make ~code ~message ()))
 
 let dispatch_and_respond request =
   match Request.Client.t_of_jsonrpc request with
-  | Error e ->
-    log.error (fun () -> Printf.sprintf "cannot decode request %s (id %s), not answering it: %s"
-      request.method_ (Yojson.Safe.to_string (Jsonrpc.Id.yojson_of_t request.id)) e);
-    []
+  | Error e -> output_invalid_params request.id e; []
   | Ok (Pack typed_request) -> dispatch_decoded_and_respond request typed_request
 
 let handle_lsp_request request =
   match Request.Client.t_of_jsonrpc request with
-  | Error e ->
-    log.error (fun () -> Printf.sprintf "cannot decode request %s (id %s), not answering it: %s"
-      request.method_ (Yojson.Safe.to_string (Jsonrpc.Id.yojson_of_t request.id)) e);
-    []
+  | Error e -> output_invalid_params request.id e; []
   | Ok (Pack typed_request) ->
     begin match deferred_request_target typed_request with
     | Some path ->
@@ -824,11 +854,13 @@ let dispatch_std_notification =
 
 let dispatch_notification =
   let open Notification.Client in function
-  | InterpretToPoint params -> log_notification "prover/interpretToPoint"; rocqtopInterpretToPoint params
-  | InterpretToEnd params -> log_notification "prover/interpretToEnd"; rocqtopInterpretToEnd params
-  | StepBackward params -> log_notification "prover/stepBackward"; rocqtopStepBackward params
-  | StepForward params -> log_notification "prover/stepForward"; rocqtopStepForward params
-  | Interrupt params -> log_notification "prover/interrupt"; handle_interrupt params
+  (* Deprecated: these notifications run the handlers of the requests with the
+     same names, and drop the result. *)
+  | InterpretToPoint params -> log_notification "prover/interpretToPoint"; snd (rocqtopInterpretToPoint params)
+  | InterpretToEnd params -> log_notification "prover/interpretToEnd"; snd (rocqtopInterpretToEnd params)
+  | StepBackward params -> log_notification "prover/stepBackward"; snd (rocqtopStepBackward params)
+  | StepForward params -> log_notification "prover/stepForward"; snd (rocqtopStepForward params)
+  | Interrupt params -> log_notification "prover/interrupt"; snd (handle_interrupt params)
   | Std notif -> dispatch_std_notification notif
 
 let handle_lsp_event = function
@@ -866,9 +898,9 @@ let pr_lsp_event fmt = function
 
 let handle_event = function
   | LspManagerEvent e -> handle_lsp_event e
-  | DocumentManagerEvent (uri, e) ->
+  | DocumentManagerEvent { uri; request_id; event } ->
     let@ { st; visible } = with_document "handle_event" uri in
-    let handled_event = Dm.DocumentManager.handle_event e st in
+    let handled_event = Dm.DocumentManager.handle_event event st in
     let events = handled_event.events in
     begin match handled_event.state with
       | None -> ()
@@ -876,8 +908,8 @@ let handle_event = function
         replace_state (DocumentUri.to_path uri) st visible;
         update_view ~update uri st
     end;
-    Option.iter output_notification handled_event.notification;
-    inject_dm_events (uri, events)
+    Option.iter (output_notification ?request_id) handled_event.notification;
+    inject_dm_events ?request_id (uri, events)
   | ResumeDeferredRequests path ->
     resume_deferred_requests path
   | Notification notification ->
@@ -890,8 +922,8 @@ let handle_event = function
 
 let pr_event fmt = function
   | LspManagerEvent e -> pr_lsp_event fmt e
-  | DocumentManagerEvent (_, e) ->
-    Format.fprintf fmt "%a" Dm.DocumentManager.pp_event e
+  | DocumentManagerEvent { event } ->
+    Format.fprintf fmt "%a" Dm.DocumentManager.pp_event event
   | ResumeDeferredRequests path ->
     Format.fprintf fmt "ResumeDeferredRequests %s" path
   | Notification _ -> Format.fprintf fmt "notif"

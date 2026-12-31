@@ -18,13 +18,13 @@ We implement a few custom requests and notifications, which we detail here.
   - [`prover/printingOptions`](#proverprintingoptions)
   - [`prover/setPrintingOption`](#proversetprintingoption)
   - [`prover/resetPrintingOptions`](#proverresetprintingoptions)
+  - [`prover/interpretToPoint`](#proverinterprettopoint)
+  - [`prover/stepForward`](#proverstepforward)
+  - [`prover/stepBackward`](#proverstepbackward)
+  - [`prover/interpretToEnd`](#proverinterprettoend)
+  - [`prover/interrupt`](#proverinterrupt)
 - [Rocq LSP Notifications](#rocq-lsp-notifications)
   - [Client to server](#client-to-server)
-    - [`prover/interpretToPoint`](#proverinterprettopoint)
-    - [`prover/stepForward`](#proverstepforward)
-    - [`prover/stepBackward`](#proverstepbackward)
-    - [`prover/interpretToEnd`](#proverinterprettoend)
-    - [`prover/interrupt`](#proverinterrupt)
   - [Server to client](#server-to-client)
     - [`prover/updateHighlights`](#proverupdatehighlights)
     - [`prover/proofView`](#proverproofview)
@@ -141,8 +141,13 @@ The current list of supported requests is the following:
 - `prover/printingOptions`: Lists the Rocq printing flags and their values
 - `prover/setPrintingOption`: Overrides a Rocq printing flag for a document
 - `prover/resetPrintingOptions`: Removes the printing flag overrides of a document
+- `prover/interpretToPoint`: Checks the document up to a given position
+- `prover/stepForward`: Checks one more sentence, after the last checked one
+- `prover/stepBackward`: Moves back one sentence, before the last checked one
+- `prover/interpretToEnd`: Checks the whole document
+- `prover/interrupt`: Stops the checking in progress for a document
 
-Requests to check at some point are currently implemented as notifications (see [Client to Server notifications](#client-to-server)).
+The server answers a request whose parameters are malformed with an `InvalidParams` error.
 
 ### `prover/search`
 Runs Rocq `Search` on a given input. The (current) response is always `null`.
@@ -346,27 +351,19 @@ interface ResetPrintingOptionsRequest {
 }
 ```
 
-## Rocq LSP Notifications
-
-### Client to server
-
-The current list of notifications the client sends is the following:
-- `prover/interpretToPoint`: Checks the document up to a given position.
-- `prover/stepForward`: Checks one more sentence, after the last checked one.
-- `prover/stepBackward`: Moves back one sentence, before the last checked one.
-- `prover/interpretToEnd`: Checks the whole document.
-- `prover/interrupt`: Stops the checking in progress for the document.
-
-#### `prover/interpretToPoint`
+### `prover/interpretToPoint`
 Checks the document up to a given position.
 The `proof.pointInterpretationMode` setting decides where checking stops:
 - `0` (`Cursor`, default): after the last sentence that ends before the position.
 - `1` (`NextCommand`): after the sentence that contains the position. Between two sentences, it behaves like `Cursor`.
 
-``` typescript
-// @since 2.3.0
-interface interpretToPoint {
-    // Document
+The response is `null`, or a `RequestFailed` error if the document is not open.
+The server responds when it starts the request, not when checking finishes.
+If the document is still being parsed, the server waits until parsing finishes before it starts the request.
+
+```typescript
+// @since 2.6.x
+interface InterpretToPointRequest {
     textDocument: VersionedTextDocumentIdentifier;
     // The position up to where Rocq should check
     position: Position;
@@ -375,53 +372,79 @@ interface interpretToPoint {
 
 Listen to [`prover/updateHighlights`](#proverupdatehighlights) for progress and to [`prover/proofView`](#proverproofview) for the goals.
 
-#### `prover/stepForward`
+### `prover/stepForward`
 Checks one more sentence, after the last checked one.
+The response is `null`, or a `RequestFailed` error if the document is not open.
+The server responds when it starts the request, not when checking finishes.
+If the document is still being parsed, the server waits until parsing finishes before it starts the request.
 
-``` typescript
-// @since 2.3.0
-interface stepForward {
-    // Document
+```typescript
+// @since 2.6.x
+interface StepForwardRequest {
     textDocument: VersionedTextDocumentIdentifier;
 }
 ```
+
 Listen to [`prover/moveCursor`](#provermovecursor) for the new position, [`prover/updateHighlights`](#proverupdatehighlights) for progress and [`prover/proofView`](#proverproofview) for the goals.
 
-#### `prover/stepBackward`
+### `prover/stepBackward`
 Moves back one sentence, before the last checked one.
-``` typescript
-// @since 2.3.0
-interface stepBackward {
-    // Document
+The response is `null`, or a `RequestFailed` error if the document is not open.
+The server responds when it starts the request, not when the step finishes.
+If the document is still being parsed, the server waits until parsing finishes before it starts the request.
+
+```typescript
+// @since 2.6.x
+interface StepBackwardRequest {
     textDocument: VersionedTextDocumentIdentifier;
 }
 ```
+
 Listen to [`prover/moveCursor`](#provermovecursor) for the new position, [`prover/updateHighlights`](#proverupdatehighlights) for progress and [`prover/proofView`](#proverproofview) for the goals.
 
-#### `prover/interpretToEnd`
+### `prover/interpretToEnd`
 Checks the whole document.
-``` typescript
-// @since 2.3.0
-interface interpretToEnd {
-    // Document
+The response is `null`, or a `RequestFailed` error if the document is not open.
+The server responds when it starts the request, not when checking finishes.
+If the document is still being parsed, the server waits until parsing finishes before it starts the request.
+
+```typescript
+// @since 2.6.x
+interface InterpretToEndRequest {
     textDocument: VersionedTextDocumentIdentifier;
 }
 ```
+
 Listen to [`prover/updateHighlights`](#proverupdatehighlights) for progress and to [`prover/proofView`](#proverproofview) for the goals.
 
-
-#### `prover/interrupt`
+### `prover/interrupt`
 Stops the checking in progress for the document.
+The server also cancels the `interpretToPoint`, `interpretToEnd`, `stepForward` and `stepBackward` requests of the document that wait for parsing to finish, and answers them with a `RequestCancelled` error.
+The response is `null`, or a `RequestFailed` error if the document is not open.
+The server responds when it receives the request, not when checking stops.
 
-``` typescript
-// @since 2.5.0
-interface interrupt {
-    // Document
+```typescript
+// @since 2.6.x
+interface InterruptRequest {
     textDocument: VersionedTextDocumentIdentifier;
 }
 ```
 
-No notification of its own.
+## Rocq LSP Notifications
+
+### Client to server
+
+The following notifications are deprecated and will be removed.
+Send the request with the same name instead:
+- [`prover/interpretToPoint`](#proverinterprettopoint)
+- [`prover/stepForward`](#proverstepforward)
+- [`prover/stepBackward`](#proverstepbackward)
+- [`prover/interpretToEnd`](#proverinterprettoend)
+- [`prover/interrupt`](#proverinterrupt)
+
+The notifications take the same parameters as the requests and have the same effect, but the server does not report errors.
+Servers older than 2.6.x support only the notifications, and answer the requests with a `RequestFailed` error.
+`prover/interrupt` is available since 2.5.0 and the others since 2.3.0.
 
 ### Server to client
 
@@ -450,6 +473,10 @@ interface UpdateHighlightsNotification {
 
 #### `prover/proofView`
 Notifies the goals and messages at a sentence.
+
+`request_id` is the id of the request that caused the view, if any.
+A view can have no `request_id`, for example in `Continuous` mode when the server checks the document in the background, or after a deprecated notification such as [`prover/stepForward`](#client-to-server).
+
 The `goals.ppmode` setting decides which fields the server fills:
 - `"Pp"` (default): `proof` and `messages`, with [`PpString`](#common-types)s to display the goals with syntactic coloration. `pp_proof` is `null` and `pp_messages` is `[]`.
 - `"String"`: `pp_proof` and `pp_messages`, with plain strings. `proof` is `null` and `messages` is `[]`.
@@ -500,6 +527,11 @@ interface StringProofViewGoals {
 
 // @since 2.3.0
 interface ProofViewNotification {
+    // @since 2.6.x
+    // The id of the request that caused this notification, if any
+    request_id?: integer | string;
+    // @since 2.6.x
+    uri: Uri;
     // The range of the sentence the goals belong to
     range: Range;
     // "Pp" mode. null when no proof is open after the sentence at range,
@@ -513,11 +545,14 @@ interface ProofViewNotification {
 ```
 
 #### `prover/moveCursor`
-Sent after a [`prover/stepForward`](#proverstepforward) or [`prover/stepBackward`](#proverstepbackward) notification, and when checking stops at an error with `proof.block` set.
+Sent after a [`prover/stepForward`](#proverstepforward) or [`prover/stepBackward`](#proverstepbackward), and when checking stops at an error with `proof.block` set.
 
 ```typescript
 // @since 2.3.0
 interface MoveCursorNotification {
+    // @since 2.6.x
+    // The id of the request that caused this notification, if any
+    request_id?: integer | string;
     uri: Uri;
     range: Range;
 }
@@ -546,6 +581,9 @@ The server also sends [`prover/moveCursor`](#provermovecursor) to the location o
 ```typescript
 // @since 2.3.0
 interface BlockOnErrorNotification {
+    // @since 2.6.x
+    // The id of the request that caused this notification, if any
+    request_id?: integer | string;
     uri: Uri;
     range: Range;
 }
