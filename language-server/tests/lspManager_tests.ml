@@ -175,3 +175,29 @@ let%test_unit "proof view: it says which document it belongs to" =
   check_uri "prover/interpretToEnd" [];
   (* No sentence ends before this position, so the view is empty. *)
   check_uri "prover/interpretToPoint" [ position ]
+
+let%test_unit "request id: the notifications include the id of the request that caused them" =
+  with_server (fun ic oc ->
+    let request id method_ params =
+      let params = `Assoc (text_document (`Int 1) :: params) in
+      send oc (Request (Request.create ~id ~method_ ~params ())) in
+    let rec next_request_id notification =
+      let body = Stdlib.really_input_string ic (content_length ic 0) in
+      match Packet.t_of_yojson (Yojson.Safe.from_string body) with
+      | Packet.Notification { method_; params = Some params } when String.equal method_ notification ->
+        Yojson.Safe.to_string (Yojson.Safe.Util.member "request_id" (Structured.yojson_of_t params))
+      | _ -> next_request_id notification
+    in
+    send oc (Notification (did_open "Definition x := 1.\nDefinition y := z."));
+    request (`Int 7) "prover/stepForward" [];
+    [%test_eq: string] (next_request_id "prover/moveCursor") "7";
+    [%test_eq: string] (next_request_id "prover/proofView") "7";
+    request (`Int 8) "prover/setPrintingOption" [ "name", `String "Printing All"; "value", `Bool true ];
+    [%test_eq: string] (next_request_id "prover/proofView") "8";
+    request (`String "a") "prover/interpretToEnd" [];
+    [%test_eq: string] (next_request_id "prover/blockOnError") {|"a"|};
+    [%test_eq: string] (next_request_id "prover/moveCursor") {|"a"|};
+    (* A notification has no id, so what it causes has none either. *)
+    let params = `Assoc [ text_document (`Int 1) ] in
+    send oc (Notification (Notification.create ~method_:"prover/stepBackward" ~params ()));
+    [%test_eq: string] (next_request_id "prover/moveCursor") "null")

@@ -69,7 +69,7 @@ type lsp_event =
 
 type event =
  | LspManagerEvent of lsp_event
- | DocumentManagerEvent of DocumentUri.t * Dm.DocumentManager.event
+ | DocumentManagerEvent of { uri : DocumentUri.t; request_id : Jsonrpc.Id.t option; event : Dm.DocumentManager.event }
  | ResumeDeferredRequests of string
  | Notification of notification
  | LogEvent of Dm.Log.event
@@ -133,11 +133,17 @@ let ensure_parsed_event path st visible =
   | None -> []
   | Some event -> [Sel.Event.map (fun () -> ResumeDeferredRequests path) event]
 
-let output_notification notif =
-  output_json @@ Jsonrpc.Notification.yojson_of_t @@ Notification.Server.to_jsonrpc notif
+let output_notification ?request_id notif =
+  let notif = Notification.Server.to_jsonrpc notif in
+  let params =
+    match request_id, notif.params with
+    | Some id, Some (`Assoc fields) -> Some (`Assoc (("request_id", Jsonrpc.Id.yojson_of_t id) :: fields))
+    | _, params -> params
+  in
+  output_json @@ Jsonrpc.Notification.yojson_of_t { notif with params }
 
-let inject_dm_event uri x : event Sel.Event.t =
-  Sel.Event.map (fun e -> DocumentManagerEvent(uri,e)) x
+let inject_dm_event ?request_id uri x : event Sel.Event.t =
+  Sel.Event.map (fun event -> DocumentManagerEvent { uri; request_id; event }) x
 
 let inject_notification x : event Sel.Event.t =
   Sel.Event.map (fun x -> Notification(x)) x
@@ -145,8 +151,8 @@ let inject_notification x : event Sel.Event.t =
 let inject_debug_event x : event Sel.Event.t =
   Sel.Event.map (fun x -> LogEvent x) x
 
-let inject_dm_events (uri,l) =
-  List.map (inject_dm_event uri) l
+let inject_dm_events ?request_id (uri,l) =
+  List.map (inject_dm_event ?request_id uri) l
 
 let inject_notifications l =
   List.map inject_notification l
@@ -741,6 +747,15 @@ let output_success : type a. Jsonrpc.Request.t -> a Request.Client.t -> a -> uni
   let response = Request.Client.yojson_of_result typed_request response in
   output_json @@ Jsonrpc.Response.(yojson_of_t @@ ok request.id response)
 
+let set_request_id : type a. Jsonrpc.Id.t -> a Request.Client.t -> events -> events =
+  fun id request events ->
+  match request with
+  | Reset _ -> events
+  | _ ->
+    List.map (Sel.Event.map (function
+      | DocumentManagerEvent e -> DocumentManagerEvent { e with request_id = Some id }
+      | event -> event)) events
+
 let dispatch_decoded_and_respond : type a. Jsonrpc.Request.t -> a Request.Client.t -> events =
   fun request typed_request ->
   (* Never leave a request unanswered: the client would wait forever *)
@@ -761,7 +776,7 @@ let dispatch_decoded_and_respond : type a. Jsonrpc.Request.t -> a Request.Client
     output_json @@ Jsonrpc.Response.(yojson_of_t @@ error request.id (Error.make ~code ~message ()))
   | Ok response -> output_success request typed_request response
   end;
-  events
+  set_request_id request.id typed_request events
 
 let output_invalid_params request_id reason =
   let message = Printf.sprintf "Invalid parameters: %s" reason in
@@ -874,9 +889,9 @@ let pr_lsp_event fmt = function
 
 let handle_event = function
   | LspManagerEvent e -> handle_lsp_event e
-  | DocumentManagerEvent (uri, e) ->
+  | DocumentManagerEvent { uri; request_id; event } ->
     let@ { st; visible } = with_document "handle_event" uri in
-    let handled_event = Dm.DocumentManager.handle_event e st in
+    let handled_event = Dm.DocumentManager.handle_event event st in
     let events = handled_event.events in
     begin match handled_event.state with
       | None -> ()
@@ -884,8 +899,8 @@ let handle_event = function
         replace_state (DocumentUri.to_path uri) st visible;
         update_view ~update uri st
     end;
-    Option.iter output_notification handled_event.notification;
-    inject_dm_events (uri, events)
+    Option.iter (output_notification ?request_id) handled_event.notification;
+    inject_dm_events ?request_id (uri, events)
   | ResumeDeferredRequests path ->
     resume_deferred_requests path
   | Notification notification ->
@@ -898,8 +913,8 @@ let handle_event = function
 
 let pr_event fmt = function
   | LspManagerEvent e -> pr_lsp_event fmt e
-  | DocumentManagerEvent (_, e) ->
-    Format.fprintf fmt "%a" Dm.DocumentManager.pp_event e
+  | DocumentManagerEvent { event } ->
+    Format.fprintf fmt "%a" Dm.DocumentManager.pp_event event
   | ResumeDeferredRequests path ->
     Format.fprintf fmt "ResumeDeferredRequests %s" path
   | Notification _ -> Format.fprintf fmt "notif"

@@ -473,6 +473,10 @@ interface UpdateHighlightsNotification {
 
 #### `prover/proofView`
 Notifies the goals and messages at a sentence.
+
+`request_id` is the id of the request that caused the view, if any.
+A view can have no `request_id`, for example in `Continuous` mode when the server checks the document in the background, or after a deprecated notification such as [`prover/stepForward`](#client-to-server).
+
 The `goals.ppmode` setting decides which fields the server fills:
 - `"Pp"` (default): `proof` and `messages`, with [`PpString`](#common-types)s to display the goals with syntactic coloration. `pp_proof` is `null` and `pp_messages` is `[]`.
 - `"String"`: `pp_proof` and `pp_messages`, with plain strings. `proof` is `null` and `messages` is `[]`.
@@ -524,6 +528,9 @@ interface StringProofViewGoals {
 // @since 2.3.0
 interface ProofViewNotification {
     // @since 2.6.x
+    // The id of the request that caused this notification, if any
+    request_id?: integer | string;
+    // @since 2.6.x
     uri: Uri;
     // The range of the sentence the goals belong to
     range: Range;
@@ -543,6 +550,9 @@ Sent after a [`prover/stepForward`](#proverstepforward) or [`prover/stepBackward
 ```typescript
 // @since 2.3.0
 interface MoveCursorNotification {
+    // @since 2.6.x
+    // The id of the request that caused this notification, if any
+    request_id?: integer | string;
     uri: Uri;
     range: Range;
 }
@@ -571,6 +581,9 @@ The server also sends [`prover/moveCursor`](#provermovecursor) to the location o
 ```typescript
 // @since 2.3.0
 interface BlockOnErrorNotification {
+    // @since 2.6.x
+    // The id of the request that caused this notification, if any
+    request_id?: integer | string;
     uri: Uri;
     range: Range;
 }
