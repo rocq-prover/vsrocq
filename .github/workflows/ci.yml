@@ -109,15 +109,18 @@ jobs:
       env:
         OPAMYES: true
       run: |
+        # Installing memprof-limits along with Rocq to avoid a second Rocq build when installing vsrocq
         if [ "`echo "${{ matrix.coq }}" | sed 's/dev$//'`" != "${{ matrix.coq }}" ]; then
           opam repo add rocq-core-dev https://rocq-prover.org/opam/core-dev
-          opam install rocq-core.dev
+          opam install rocq-core.dev memprof-limits
         else
           if [ "${{ startsWith(matrix.coq,'8') }}" = "true" ]; then
-            opam pin add coq-core ${{ matrix.coq }}
-            opam pin add coq-stdlib ${{ matrix.coq }}
+            opam pin add --no-action coq-core ${{ matrix.coq }}
+            opam pin add --no-action coq-stdlib ${{ matrix.coq }}
+            opam install coq-core coq-stdlib memprof-limits
           else
-            opam pin add rocq-core ${{ matrix.coq }}
+            opam pin add --no-action rocq-core ${{ matrix.coq }}
+            opam install rocq-core memprof-limits
           fi
         fi
         opam pin add vsrocq-language-server ./language-server/ --with-test -y
@@ -199,7 +202,9 @@ jobs:
         windows-environment: ${{ matrix.environment }}
 
     - name: Install Rocq
-      run: opam pin add rocq-core ${{ matrix.coq }}
+      run: |
+        opam pin add --no-action rocq-core ${{ matrix.coq }}
+        opam install rocq-core memprof-limits
 
     # On native Windows, opam selects the architecture the OCaml compiler
     # targets through a package, either arch-x86_64 or arch-x86_32.
@@ -248,7 +253,7 @@ jobs:
       run: |
         opam repo add rocq-core-dev https://rocq-prover.org/opam/core-dev
         opam install dune
-        opam install rocq-core=dev
+        opam install rocq-core=dev memprof-limits
         opam install ./language-server/vsrocq-language-server.opam --deps-only --with-doc --with-test --ignore-constraints-on dune
 
     - name: Build vsrocq-language-server
