@@ -33,7 +33,7 @@ let%test_unit "goals: encoding after replay from top" =
   let proof = Stdlib.Option.get (DocumentManager.Internal.get_proof st None) in
   let messages = DocumentManager.get_messages st (Option.value_exn @@ DocumentManager.Internal.observe_id st) in
   (*added bogus values for the other code path (getting everything as strings)*)
-  let _json = Protocol.ExtProtocol.Notification.Server.ProofViewParams.yojson_of_t { proof = Some proof; messages; pp_proof = None; pp_messages = []; range = Range.top() } in
+  let _json = Protocol.ExtProtocol.Notification.Server.ProofViewParams.yojson_of_t { uri = Lsp.Types.DocumentUri.of_path "goals.v"; proof = Some proof; messages; pp_proof = None; pp_messages = []; range = Range.top() } in
   ()
 
 let%test_unit "goals: proof is available after error" =

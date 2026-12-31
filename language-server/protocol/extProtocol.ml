@@ -119,6 +119,7 @@ module Notification = struct
     module ProofViewParams = struct
 
       type t = {
+        uri: DocumentUri.t;
         range: Range.t;
         proof: ProofState.t option;
         messages: (DiagnosticSeverity.t * pp) list;
@@ -131,6 +132,7 @@ module Notification = struct
     module StructuredProofViewParams = struct
 
       type t = {
+        uri: DocumentUri.t;
         range: Range.t;
         proof: StructuredProofState.t option;
         messages: (DiagnosticSeverity.t * pp) list;

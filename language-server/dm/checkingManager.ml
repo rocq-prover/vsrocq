@@ -683,15 +683,15 @@ let handle_event ~uri ~printing document st ev =
       match view with
       | PpView proof ->
         let messages = get_messages document id in
-        let params = Notification.Server.ProofViewParams.{ proof; messages; pp_proof=None; pp_messages=[]; range } in
+        let params = Notification.Server.ProofViewParams.{ uri; proof; messages; pp_proof=None; pp_messages=[]; range } in
         Notification.Server.ProofView params
       | StringView pp_proof ->
         let pp_messages = get_string_messages document id in
-        let params = Notification.Server.ProofViewParams.{ pp_proof; pp_messages; proof=None; messages=[]; range } in
+        let params = Notification.Server.ProofViewParams.{ uri; pp_proof; pp_messages; proof=None; messages=[]; range } in
         Notification.Server.ProofView params
       | StructuredView proof ->
         let messages = get_messages document id in
-        let params = Notification.Server.StructuredProofViewParams.{ proof; messages; range } in
+        let params = Notification.Server.StructuredProofViewParams.{ uri; proof; messages; range } in
         Notification.Server.StructuredProofView params
     in
     ([], make_handled_event ~notification ())
@@ -699,10 +699,10 @@ let handle_event ~uri ~printing document st ev =
     let notification =
       match pp_mode with
       | Pp | String ->
-        let params = Notification.Server.ProofViewParams.{ proof = None; pp_proof = None; messages = []; pp_messages = []; range = Range.top () } in
+        let params = Notification.Server.ProofViewParams.{ uri; proof = None; pp_proof = None; messages = []; pp_messages = []; range = Range.top () } in
         Notification.Server.ProofView params
       | Structured ->
-        let params = Notification.Server.StructuredProofViewParams.{ proof = None; messages = []; range = Range.top () } in
+        let params = Notification.Server.StructuredProofViewParams.{ uri; proof = None; messages = []; range = Range.top () } in
         Notification.Server.StructuredProofView params
     in
     ([], make_handled_event ~notification ())

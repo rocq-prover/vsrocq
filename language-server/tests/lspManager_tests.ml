@@ -163,3 +163,15 @@ let%test_unit "interpretation requests: an interrupt cancels the ones that wait 
       { id = `Int 4; result = Ok `Null },
       { id = `Int 3; result = Ok _ } -> ()
     | _ -> failwith "expected only prover/interpretToEnd to be cancelled")
+
+let%test_unit "proof view: it says which document it belongs to" =
+  let check_uri method_ params =
+    with_server (fun ic oc ->
+      send oc (Notification (did_open "Definition x := 1."));
+      send oc (Request (Request.create ~id:(`Int 2) ~method_ ~params:(`Assoc (text_document (`Int 1) :: params)) ()));
+      let uri = Yojson.Safe.Util.member "uri" (Structured.yojson_of_t (next_proof_view ic)) in
+      [%test_eq: string] (Yojson.Safe.to_string uri) (Yojson.Safe.to_string (`String text_document_uri)))
+  in
+  check_uri "prover/interpretToEnd" [];
+  (* No sentence ends before this position, so the view is empty. *)
+  check_uri "prover/interpretToPoint" [ position ]

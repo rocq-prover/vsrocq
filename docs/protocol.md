@@ -523,6 +523,8 @@ interface StringProofViewGoals {
 
 // @since 2.3.0
 interface ProofViewNotification {
+    // @since 2.6.x
+    uri: Uri;
     // The range of the sentence the goals belong to
     range: Range;
     // "Pp" mode. null when no proof is open after the sentence at range,
