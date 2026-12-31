@@ -165,9 +165,68 @@ let range_of_sentence_with_blank_space raw (sentence : sentence) =
 
 let tokens_of_sentence (sentence : sentence ) = sentence.ast.tokens
 
+type token_candidates =
+  | NoToken
+  | SingleToken of (Loc.t * Tok.t)
+  | BetweenTokens of (Loc.t * Tok.t) * (Loc.t * Tok.t)
+
+let tokens_at_loc sentence loc =
+  let rec find = function
+    | [] -> NoToken
+    | ((token_loc, _) as token) :: rest ->
+      if loc < token_loc.Loc.bp then NoToken
+      else if loc < token_loc.Loc.ep then SingleToken token
+      else if loc = token_loc.Loc.ep then
+        (match rest with
+         | ((next_loc, _) as next_token) :: _ when next_loc.Loc.bp = loc ->
+           BetweenTokens (token, next_token)
+         | _ -> SingleToken token)
+      else find rest
+  in
+  find (tokens_of_sentence sentence)
+
+let is_identifier_token = function
+  | Tok.IDENT _ | Tok.FIELD _ -> true
+  | _ -> false
+
+let prefer_left left right =
+  is_identifier_token left || not (is_identifier_token right)
+
 let token_at_loc sentence loc =
-  let contains (Loc.{ bp; ep }) = bp <= loc && loc <= ep in
-  List.find_opt (fun (token_loc, _) -> contains token_loc) (tokens_of_sentence sentence) |> Option.map snd
+  match tokens_at_loc sentence loc with
+  | NoToken -> None
+  | SingleToken (_, token) -> Some token
+  | BetweenTokens ((_, left), (_, right)) ->
+    Some (if prefer_left left right then left else right)
+
+let qualid_at_loc sentence loc =
+  (* backward pass: collect the preceding tokens to form a qualified name *)
+  let rec prefix acc = function
+    | Tok.IDENT s :: _ -> Some (s ^ acc)
+    | Tok.FIELD s :: rest -> prefix ("." ^ s ^ acc) rest
+    | _ -> None
+  in
+  let qualid_of tok before_rev =
+    match tok with
+    | Tok.IDENT s -> Some s
+    | Tok.FIELD s -> prefix ("." ^ s) before_rev
+    | _ -> None
+  in
+  (* forward pass: find the token at the given location *)
+  let rec find before_rev = function
+    | [] -> None
+    | (token_loc, tok) :: rest ->
+      if loc < token_loc.Loc.bp then None
+      else if loc < token_loc.Loc.ep then qualid_of tok before_rev
+      else if loc = token_loc.Loc.ep then
+        (match rest with
+         | (next_loc, next_tok) :: _ when next_loc.Loc.bp = loc ->
+           if prefer_left tok next_tok then qualid_of tok before_rev
+           else qualid_of next_tok (tok :: before_rev)
+         | _ -> qualid_of tok before_rev)
+      else find (tok :: before_rev) rest
+  in
+  find [] (tokens_of_sentence sentence)
 
 let ast_shift document id =
   match SM.find_opt id document.sentences_by_id with
