@@ -77,7 +77,7 @@ When pinning a pre-release language server, ensure you also select the same VsRo
 
 #### Using a Local Version of Rocq
 
-See the developers [documentation](https://github.com/rocq-prover/vsrocq/blob/main/docs/developers.md#composing-the-build-with-rocq).
+See the developers [documentation](https://github.com/rocq-prover/vsrocq/blob/main/docs/developers.md#building-with-a-local-rocq-development).
 
 ### Installing and configuring the extension
 
