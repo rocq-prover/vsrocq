@@ -212,9 +212,12 @@ const ppDisplay: FunctionComponent<PpProps> = (props) => {
                 case "Ppcmd_glue":
                     return flattenGlue(pp[1], mode, indent, boxId, depth);
                 case "Ppcmd_force_newline":
+                    // Each break needs its own id: the offsets computed by
+                    // scanTokenStream are looked up by id.
+                    const fnlId = uuid();
                     return [
                         {
-                            id: "fnl",
+                            id: "box-" + boxId + "fnl-" + fnlId,
                             type: DisplayType.break,
                             offset: 0,
                             mode: mode,
@@ -428,7 +431,7 @@ const ppDisplay: FunctionComponent<PpProps> = (props) => {
                     if (
                         currentLineWidth + token.length > containerWidth ||
                         breakAll[breakAll.length - 1] ||
-                        token.id === "fnl"
+                        token.forced
                     ) {
                         const offset = currentOffset[currentOffset.length - 1];
                         breaks.push({
@@ -532,6 +535,7 @@ const ppDisplay: FunctionComponent<PpProps> = (props) => {
                                 id: childBox.id,
                                 length: blockLength,
                                 indent: indent,
+                                forced: childBox.shouldBreak,
                             },
                         ]);
                         break;

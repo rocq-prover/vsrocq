@@ -98,6 +98,7 @@ export type TokenBreak = {
     length: number;
     type: TokenType.break;
     indent: number;
+    forced: boolean;
 };
 
 export type Token = TokenTerm | BlockOpen | BlockClose | TokenBreak;
