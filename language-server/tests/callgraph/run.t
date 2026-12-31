@@ -22,6 +22,7 @@ Calls sequentialized via ProverThread APIs
   highlight -> Dm.QueryManager.highlight -> Dm.ProverThread.try_run -> [thunk] -> *
   hover -> Dm.QueryManager.hover -> Dm.ProverThread.try_run -> [thunk] -> *
   init -> start_library -> Dm.ProverThread.run -> *
+  init -> with_printing_overrides -> Dm.ProverThread.run -> *
   jump_to_definition -> Dm.QueryManager.jump_to_definition -> Dm.ProverThread.try_run -> [thunk] -> *
   locate -> Dm.QueryManager.locate -> Dm.ProverThread.try_run -> [thunk] -> *
   print -> Dm.QueryManager.print -> Dm.ProverThread.try_run -> [thunk] -> *

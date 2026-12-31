@@ -30,7 +30,18 @@ type t = (Goptions.option_name * bool) list
 
 let empty = []
 
-let is_empty overrides = overrides = []
+(* workaround for rocq-prover/rocq#23073 *)
+[%%if rocq = "8.18" || rocq = "8.19" || rocq = "8.20" || rocq = "9.0" || rocq = "9.1"]
+let set_extern_depth _ = ()
+[%%else]
+let set_extern_depth = PrintingFlags.set_extern_depth
+[%%endif]
+let depth : int option ref = ref None
+let set_depth d =
+  depth := d;
+  set_extern_depth (match d with Some n when n > 0 -> Some n | _ -> None)
+
+let is_empty overrides = overrides = [] && !depth = None
 
 let key_of_name name = String.split_on_char ' ' name |> List.filter (fun s -> s <> "")
 
@@ -53,8 +64,11 @@ let set overrides name value =
    restores the flags of the state, and the overrides never leak into the
    execution of a document or into another document. *)
 let apply overrides =
-  if overrides <> [] then begin
+  if not (is_empty overrides) then begin
     List.iter (fun (key, value) -> Goptions.set_bool_option_value key value) overrides;
+    Option.iter (fun d ->
+      let d = if d <= 0 then max_int else d in
+      Goptions.set_int_option_value ["Printing"; "Depth"] (Some d)) !depth;
     Vernacstate.Interp.invalidate_cache ()
   end
 

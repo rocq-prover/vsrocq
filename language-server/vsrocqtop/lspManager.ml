@@ -180,7 +180,8 @@ let do_configuration settings =
     preempt = settings.interrupt.preempt;
     (* Diff mode is broken, cfr #1163 #1164 *)
     (* diff_mode := settings.goals.diff.mode; *)
-  }
+  };
+  Protocol.PrintingOptions.set_depth settings.goals.printingDepth
 
 let send_configuration_request () =
   let id = `Int conf_request_id in
